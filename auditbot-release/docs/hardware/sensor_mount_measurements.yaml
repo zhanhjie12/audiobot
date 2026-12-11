@@ -1,0 +1,17 @@
+# 用户确认厘米，z相对四轮中心的轮轴高度；扫描零度朝车头。
+source: user_measurement_20261013
+physically_fixed: true
+axis_order: [fore_aft, left_right, up_down]
+laser_position_reported: [1, 0, 12]
+camera_position_reported: [12.5, 0, 7.5]
+unit: cm
+reference_origin: four_wheel_center_at_axle_height
+positive_directions: {x: forward, y: left, z: up}
+height_correction_cm: {laser: 15, camera: 10.5}
+laser_position_base_link_m: [0.01, 0.0, 0.15]
+camera_position_base_link_m: [0.125, 0.0, 0.105]
+laser_roll_pitch_yaw_rad: [0.0, 0.0, 0.0]
+laser_orientation_confirmed: true
+camera_orientation_confirmed: true
+camera_physical_orientation: horizontal_forward
+camera_optical_rpy_rad: [-1.5707963267948966, 0.0, -1.5707963267948966]

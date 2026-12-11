@@ -1,0 +1,2 @@
+# Preserve the source bytes recorded in the AuditBot release manifest.
+auditbot-release/** -text

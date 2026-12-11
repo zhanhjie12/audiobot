@@ -1,0 +1,17 @@
+[Unit]
+Description=AuditBot micro-ROS serial Agent
+After=default.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+Environment="AUDITBOT_AGENT_PORT=@AGENT_PORT@"
+Environment=RCUTILS_LOGGING_BUFFERED_STREAM=1
+ExecStart="@ROOT@/deploy/scripts/microros-agent-start.sh"
+Restart=always
+RestartSec=2
+KillSignal=SIGINT
+TimeoutStopSec=8
+
+[Install]
+WantedBy=default.target

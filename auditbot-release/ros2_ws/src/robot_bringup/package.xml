@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>robot_bringup</name>
+  <version>0.1.0</version>
+  <description>ESP32-S3 mecanum base, STL-19P and measured TF bringup.</description>
+  <maintainer email="lxj@localhost.localdomain">lxj</maintainer>
+  <license>MIT</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>ament_index_python</exec_depend>
+  <exec_depend>ros2launch</exec_depend>
+  <exec_depend>micro_ros_agent</exec_depend>
+  <exec_depend>ldlidar_stl_ros2</exec_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

@@ -1,0 +1,57 @@
+# AuditBot：可审计的三层脑智能小车
+
+ESP32-S3 执行底盘控制，树莓派运行 ROS 2 Jazzy、Nav2 和安全门，应用层完成自然语言任务规划、网页控制和证据链记录。支持场地内坐标导航、原地找杯子、基础前进与转角、离线语音，以及不连接硬件的数字孪生演示。
+
+本仓库由当前实车项目整理，保留现有运动控制和安全参数。实测场地配置对应 `survey_20261015_110009`，地图原点为 S 点；换场地或换硬件需要重新测量和配置。
+
+## 目录
+
+| 目录 | 内容 |
+| --- | --- |
+| `app/` | 大脑、桥接、看板、安全门、相机、检测、语音、启动及测试 |
+| `firmware/esp32s3/` | 电机、编码器、IMU、电池、蜂鸣器固件与主机测试 |
+| `ros2_ws/src/` | `robot_bringup` 与 STL-19P 雷达驱动 |
+| `maps/` | 当前导航地图和配套测量记录 |
+| `deploy/` | 可迁移的启动环境、Agent 脚本、systemd 服务模板 |
+| `dependencies/` | Agent 固定提交和开发版本记录 |
+| `third_party/` | micro-ROS ESP-IDF 组件源码及原始许可证 |
+| `models/` | 模型下载地址和校验信息，不含模型权重 |
+| `tools/` | 实车只读记录与发布检查工具 |
+| `docs/` | 安装、部署、硬件与发布整理说明 |
+
+## 先运行数字孪生
+
+在 Ubuntu / Python 3.12 环境，从仓库根目录执行：
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+bash app/launch/run_twin.sh
+```
+
+浏览器打开 <http://127.0.0.1:5000/?exhibit=1>。此模式的运动、检测与相机画面为模拟数据；无需 ROS、控制板、模型权重或 API 密钥。
+
+## 实车安装与运行
+
+按 [安装说明](docs/INSTALL.md) 构建 ROS 工作空间、安装检测和语音模型，再按 [部署说明](docs/DEPLOYMENT.md) 安装服务并启动。发布整理时没有烧录固件、启动实车服务或执行运动验收。
+
+- “去 A 区”只导航；明确说“找杯子”才旋转搜索，最多一圈，发现后停车确认并拍照。
+- 当前场地平移限速 0.05 m/s，角速度上限 0.30 rad/s；固件保留 300 ms 指令超时停车和锁存急停。
+- 实车启动后需要操作者确认实际位姿、获取控制权并显式解除急停。
+- YOLO 搜索已配置；相机内参仍未标定，`vision_calibrated=false`，不宣称已验证精确视觉接近。
+- 在线 LLM 可通过环境变量配置；未提供密钥时使用离线规划。VLM 图像报告需要支持图像输入的独立模型配置。
+
+## 验证
+
+```bash
+python -m pip install -r requirements-dev.txt
+cd app
+python -m pytest -q -p no:cacheprovider tests
+```
+
+ROS 相关测试需要加载 Jazzy 环境；缺少依赖时部分测试会跳过。完整发布检查和固件测试见 [验证记录](docs/VALIDATION.md)。
+
+## 发布范围
+
+本目录不包含密钥、虚拟环境、模型权重、工具链、旧地图、历史调试和编译产物。原实车目录另行保留，整理细节见 [发布整理说明](docs/RELEASE_NOTES.md)。第三方源码和前端依赖的授权信息见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)；本次整理没有替项目原创部分新增许可证。

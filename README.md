@@ -1,3 +1,7 @@
+## AuditBot 当前发布版
+
+[AuditBot 实车与数字孪生发布版](auditbot-release/README.md)包含 ESP32-S3 / ESP-IDF 固件、树莓派 ROS 2 Jazzy 与 Nav2、看板和数字孪生。进入 auditbot-release 目录后按该版 README 操作。[验证记录](auditbot-release/docs/VALIDATION.md)列出了独立的软件与硬件验收范围。
+
 ## AuditBot 树莓派网关扩展
 
 [AuditBot 本地演示与验证](auditbot-edge/README.md)提供 USB 串口网关、ROS 2/Nav2 适配、视觉处理和 Agent 模拟任务。原课程仿真工作区及其历史保留在仓库根目录。

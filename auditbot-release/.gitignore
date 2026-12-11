@@ -1,0 +1,46 @@
+# Local credentials, environments and model weights
+.env
+.env.*
+!.env.example
+secrets/
+**/.venv/
+*.key
+*.pem
+models/*
+!models/*.provenance.json
+!models/README.md
+
+# Generated ROS / ESP-IDF output
+**/build/
+**/install/
+**/log/
+**/managed_components/
+**/sdkconfig
+**/sdkconfig.old
+**/dependencies.lock
+third_party/micro_ros_espidf_component/micro_ros_dev/
+third_party/micro_ros_espidf_component/micro_ros_src/
+third_party/micro_ros_espidf_component/include/
+third_party/micro_ros_espidf_component/esp32_toolchain.cmake
+ros2_ws/src/micro-ROS-Agent/
+ros2_ws/src/micro_ros_msgs/
+
+# Runtime evidence and caches
+**/runtime/
+**/__pycache__/
+**/.pytest_cache/
+**/.mypy_cache/
+*.py[cod]
+*.log
+*.pid
+*.o
+*.obj
+*.a
+*.so
+*.so.*
+*.bin
+*.elf
+*.map
+.DS_Store
+.vscode/
+.idea/

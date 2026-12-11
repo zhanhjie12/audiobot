@@ -1,0 +1,16 @@
+{
+  "ros_distribution": "jazzy",
+  "esp_idf": "5.5.5",
+  "idf_target": "esp32s3",
+  "micro_ros_espidf_component": {
+    "upstream": "https://github.com/micro-ROS/micro_ros_espidf_component.git",
+    "commit": "5cd71f525eedc1e59a48e3a12184ba75b60b05b7",
+    "version": "24.0.0",
+    "location": "third_party/micro_ros_espidf_component"
+  },
+  "ldlidar_stl_ros2": {
+    "version": "3.0.0",
+    "location": "ros2_ws/src/ldlidar_stl_ros2",
+    "note": "Local source snapshot including the STL19P launch and measured mounting configuration; original Git metadata unavailable."
+  }
+}

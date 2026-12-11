@@ -1,0 +1,14 @@
+{
+  "frame": "map",
+  "home": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "publisher_gids": [
+    "010f1266083624310000000000003703",
+    "010f7f012506b6c50000020000000103"
+  ],
+  "source": "startup map->base_link TF",
+  "arena_confirmed": false
+}

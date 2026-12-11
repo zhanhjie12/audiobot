@@ -1,0 +1,122 @@
+# AuditBot 展位：survey_20261015_110009，map坐标，单位米/弧度。
+# 地图与点位哈希已核对；用户确认起点距B约29cm，初始车头沿B->C。
+# 这是场地几何核验；启动实车仍需实时定位/雷达/里程计及显式解除急停。
+
+arena:
+  size: 2.0
+  # A左前、B左后、C右后、D右前，保留物理编号，不强行旋转/拟合/内缩。
+  fence: [[-0.14768046, 1.74993765], [-0.16373211, -0.23623176], [1.82229996, -0.22455690], [1.81646299, 1.74701897]]
+  fence_margin: 0.15                                            # 目标点离围栏至少 0.15 m
+  # 移动前记录的map->base_link TF，不能用最后停车位置替代。
+  start: {x: 0.0, y: 0.0}
+  start_yaw: 0.0  # RViz初始化参考，0=map +X；此字段不自动发送initialpose。
+  home_tolerance: 0.15
+  # 用户确认：S原车头向前15cm、向左100cm，即map中心(0.15,1.00)。
+  # 边长0.50m；x/y为区域左下界，中心用于导航。
+  # 任务A区与场地四角的A/B/C/D测量编号无对应关系。
+  zones:
+    A: {x: -0.10, y: 0.75, w: 0.5, h: 0.5}
+  control_mode: free_navigation  # 导航与搜索独立；只有明确找杯子时才搜索。
+  obstacles: []  # 实车障碍以地图/雷达为准，不沿用4×4孪生障碍。
+
+# 场地物体尚未登记，不使用示例杯子/瓶子的虚构位置。
+truth: []
+
+# 守门层（确定性，不依赖模型）
+gate:
+  max_steps: 12
+  skills:                                 # 技能白名单与参数类型/范围
+    # 与当前 exhibit 地图边界同步；目标仍须通过 fence_margin 检查。
+    go_to:          {x: {type: float, min: -0.16373211, max: 1.82229996}, y: {type: float, min: -0.23623176, max: 1.74993765}}
+    rotate_scan:    {}
+    scan_capture:   {object: {type: str, max_len: 40}}
+    approach:       {object: {type: str}, dist: {type: float, min: 0.3, max: 1.0}}
+    capture_report: {question: {type: str, max_len: 120}}
+    go_home:        {}
+    move_forward:  {distance: {type: float, min: 0.05, max: 0.5}}
+    turn:          {angle_deg: {type: float, min: -180.0, max: 180.0, abs_min: 5.0}}
+    stop:          {}
+  landmark_rule: approach_requires_scan   # approach 的目标须已在地标表，或计划中其前有 rotate_scan
+
+# 安全门（小脑层）
+safety:
+  heartbeat_timeout_s: 0.5     # 大脑/遥控心跳超时 → /cmd_vel 归零
+  max_linear: 0.05             # 当前小场地首次联调限速5cm/s。
+  max_angular: 0.30
+  fence_stop: true
+  operator_timeout_s: 2.0     # 浏览器/网络允许短时抖动；连续2秒失联仍锁存停车。
+  command_timeout_s: 0.25
+  odom_timeout_s: 0.3
+  scan_timeout_s: 0.5
+  pose_timeout_s: 0.5
+  motor_timeout_s: 1.5
+  max_pose_variance: 0.04
+  max_yaw_variance: 0.12
+  footprint_length: 0.23
+  footprint_width: 0.15
+  fence_clearance: 0.0        # 用户要求不内缩；仍检查整个车身与预测轨迹。
+  prediction_s: 0.5
+
+# 2026-10-13：硬件已固定，单位/轮轴原点/扫描方向均由用户确认。
+real:
+  map_yaml: ../maps/survey_20261015_110009/map.yaml
+  survey_file: ../maps/survey_20261015_110009/points.json
+  mounting_confirmed: true
+  arena_confirmed: true
+  vision_calibrated: false
+  navigation_timeout_s: 60
+  # 慢速行驶和起步转向按预计耗时的3倍分配预算，不再统一60秒截断。
+  navigation_time_scale: 3
+  navigation_max_timeout_s: 180
+  align_before_navigation: false # 起转已修复；由Nav2统一控制，避免额外精确对齐阻断任务。
+  position_only_navigation: true # 坐标导航只指定位置，保留已验证的到点控制参数。
+  goal_accept_timeout_s: 5
+  cancel_timeout_s: 2
+  stop_timeout_s: 2
+  image_timeout_s: 1
+  # CPU推理帧有时延迟约1–2秒；搜索期间先停车等待，连续2秒无新帧才中止。
+  detection_timeout_s: 2
+  search_direction: clockwise  # 从车顶俯视顺时针；ROS angular.z 为负。
+  search_angular_speed: 0.30  # 顺时针找杯子提速至现有角速度上限；最多一圈，检测到即停。
+  search_photo_timeout_s: 3  # 停稳后等待新画面再次检测到杯子，才保存照片。
+  camera_device: /dev/v4l/by-id/usb-2MP_USB_Camera_2MP_USB_Camera_04434000_P120800_SN0002-video-index0
+  laser_port: /dev/serial/by-path/platform-xhci-hcd.0-usb-0:2:1.0-port0
+  # 雷达前1cm、左右0、轮轴上方15cm；盘面水平，用户已核验/scan的0度朝车头。
+  laser_mount: {x: 0.01, y: 0.0, z: 0.15, roll: 0.0, pitch: 0.0, yaw: 0.0}
+  # 实测左后4–5cm自回波。仅过滤雷达周围6cm且位于车身内1cm边界以内的点。
+  # /scan保留原始数据；导航/定位/避碰使用/scan_nav，不扩大到车身外。
+  scan_self_filter_radius_m: 0.06
+  # 相机前12.5cm、左右0、轮轴上方10.5cm，镜头水平朝前。
+  # 本字段直接定义camera_optical_frame：光轴朝前、图像右轴朝右、下轴朝下。
+  camera_mount: {x: 0.125, y: 0.0, z: 0.105, roll: -1.5707963267948966, pitch: 0.0, yaw: -1.5707963267948966}
+  camera_intrinsics: {fx: null, fy: null, cx: null, cy: null, width: 640, height: 480, distortion: null}
+  detector_model: ../models/yolo11n.pt  # 官方COCO权重；静止识别与整条实车任务分别验收。
+  class_names: {"41": cup, cup: cup}  # 当前展位只验收杯子。
+
+# 脑干（固件契约，与综 I《接口契约表》一致）
+stem:
+  watchdog_ms: 300
+  odom_hz: 50
+  qos: {odom: reliable, imu: reliable, scan: best_effort, cmd_vel: best_effort}
+
+# 大脑（LLM/VLM）
+brain:
+  llm_provider: deepseek
+  llm_base_url: https://api.deepseek.com
+  llm_model: deepseek-flash
+  llm_key_file: ../secrets/deepseek.key   # 纯密钥文件，权限600；不写入本配置
+  llm_timeout_s: 20
+  llm_max_tokens: 1024
+  # VLM默认继承同一provider/model/key；只有执行capture_report才发送照片。
+  vlm_timeout_s: 25
+  vlm_max_tokens: 1024
+  temperature: 0
+  plan_cache_dir: runtime/plan_cache      # 同一指令命中缓存：展位断网也能出计划
+  vlm_max_calls: 100                      # 课程口径：VLM 课内上限每组 100 次
+  detector_min_conf: 0.45                 # 杯子检测门槛45%；YOLO与任务验收共用，停车后仍需新帧确认。
+
+# 展示
+exhibit:
+  freeze_after_s: 2.0                     # 看板断流冻结阈值（C3）
+  chain_path: runtime/chain.jsonl
+  snapshot_dir: runtime/snapshots

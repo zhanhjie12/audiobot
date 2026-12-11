@@ -1,0 +1,21 @@
+idf_component_register(
+    SRCS
+        "main.c"
+        "esp32_serial_transport.c"
+        "icm42670p.c"
+        "encoder.c"
+        "mecanum_odom.c"
+        "drive_controller.c"
+        "motor_control.c"
+        "battery_voltage.c"
+        "battery_monitor.c"
+    INCLUDE_DIRS "."
+    REQUIRES
+        esp_timer
+        esp_driver_uart
+        esp_driver_i2c
+        esp_driver_gpio
+        esp_driver_pcnt
+        esp_driver_ledc
+        esp_adc
+)

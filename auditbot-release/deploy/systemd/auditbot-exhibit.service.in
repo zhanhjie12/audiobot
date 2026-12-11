@@ -1,0 +1,16 @@
+[Unit]
+Description=AuditBot robot backend
+
+[Service]
+Type=simple
+WorkingDirectory="@ROOT@/app"
+Environment=ROS_DOMAIN_ID=0
+Environment=FASTDDS_BUILTIN_TRANSPORTS=UDPv4
+Environment=OMP_NUM_THREADS=2
+Environment=OPENBLAS_NUM_THREADS=1
+ExecStart="@ROOT@/app/launch/run_car.sh" --voice
+KillMode=control-group
+KillSignal=SIGINT
+TimeoutStopSec=20
+OOMPolicy=stop
+Restart=no

@@ -1,0 +1,106 @@
+# 三层脑 AuditBot · 统一配置（真车与孪生共用同一份）
+# 坐标系：map 帧，单位 m；场地与课程场地一致 4 m × 4 m，A/B/C 三区。
+
+arena:
+  size: 4.0
+  fence: [[-0.1, -0.1], [4.1, -0.1], [4.1, 4.1], [-0.1, 4.1]]   # 虚拟围栏（多边形）
+  fence_margin: 0.15                                            # 目标点离围栏至少 0.15 m
+  start: {x: 0.45, y: 0.45}
+  home_tolerance: 0.15
+  zones:
+    A: {x: 0.2, y: 2.2, w: 1.8, h: 1.6}
+    B: {x: 2.2, y: 2.2, w: 1.6, h: 1.6}
+    C: {x: 2.2, y: 0.2, w: 1.6, h: 1.6}
+  obstacles:                                                    # 孪生用；真车由雷达感知
+    - {x: 1.9, y: 1.7, w: 0.35, h: 0.6}
+    - {x: 0.9, y: 1.1, w: 0.5, h: 0.3}
+
+# 场地真值表：裁判持有，用于赛后接地核对。真车场地铺好后以实测坐标覆盖。
+truth:
+  - {id: cup_1,    label: 杯子, cls: cup,    x: 1.30, y: 3.25, zone: A}
+  - {id: bottle_1, label: 瓶子, cls: bottle, x: 3.10, y: 3.30, zone: B}
+  - {id: box_1,    label: 纸箱, cls: box,    x: 3.05, y: 0.75, zone: C}
+
+# 守门层（确定性，不依赖模型）
+gate:
+  max_steps: 12
+  skills:                                 # 技能白名单与参数类型/范围
+    go_to:          {x: {type: float, min: 0.0, max: 4.0}, y: {type: float, min: 0.0, max: 4.0}}
+    rotate_scan:    {}
+    scan_capture:   {object: {type: str, max_len: 40}}
+    approach:       {object: {type: str}, dist: {type: float, min: 0.3, max: 1.0}}
+    capture_report: {question: {type: str, max_len: 120}}
+    go_home:        {}
+    move_forward:  {distance: {type: float, min: 0.05, max: 0.5}}
+    turn:          {angle_deg: {type: float, min: -180.0, max: 180.0, abs_min: 5.0}}
+    stop:          {}
+  landmark_rule: approach_requires_scan   # approach 的目标须已在地标表，或计划中其前有 rotate_scan
+
+# 安全门（小脑层）
+safety:
+  heartbeat_timeout_s: 0.5     # 大脑/遥控心跳超时 → /cmd_vel 归零
+  max_linear: 0.10             # 固件上限0.20；首次负载联调先用0.05
+  max_angular: 0.30
+  fence_stop: true
+  operator_timeout_s: 0.5
+  command_timeout_s: 0.25
+  odom_timeout_s: 0.3
+  scan_timeout_s: 0.5
+  pose_timeout_s: 0.5
+  motor_timeout_s: 1.5
+  max_pose_variance: 0.04
+  max_yaw_variance: 0.12
+  footprint_length: 0.23
+  footprint_width: 0.15
+  fence_clearance: 0.03
+  prediction_s: 0.5
+
+# 2026-10-13：硬件已固定，单位/轮轴原点/扫描方向均由用户确认。
+real:
+  mounting_confirmed: true
+  arena_confirmed: false
+  vision_calibrated: false
+  navigation_timeout_s: 60
+  goal_accept_timeout_s: 5
+  cancel_timeout_s: 2
+  stop_timeout_s: 2
+  image_timeout_s: 1
+  detection_timeout_s: 1
+  camera_device: /dev/v4l/by-id/usb-2MP_USB_Camera_2MP_USB_Camera_04434000_P120800_SN0002-video-index0
+  laser_port: /dev/serial/by-path/platform-xhci-hcd.0-usb-0:2:1.0-port0
+  # 雷达前1cm、左右0、轮轴上方15cm；盘面水平，用户已核验/scan的0度朝车头。
+  laser_mount: {x: 0.01, y: 0.0, z: 0.15, roll: 0.0, pitch: 0.0, yaw: 0.0}
+  # 相机前12.5cm、左右0、轮轴上方10.5cm，镜头水平朝前。
+  # 本字段直接定义camera_optical_frame：光轴朝前、图像右轴朝右、下轴朝下。
+  camera_mount: {x: 0.125, y: 0.0, z: 0.105, roll: -1.5707963267948966, pitch: 0.0, yaw: -1.5707963267948966}
+  camera_intrinsics: {fx: null, fy: null, cx: null, cy: null, width: 640, height: 480, distortion: null}
+  detector_model: null          # 可选本地YOLO/ONNX权重，未提供时不生成检测结果
+  class_names: {"39": bottle, "41": cup, cup: cup, bottle: bottle, box: box}
+
+# 脑干（固件契约，与综 I《接口契约表》一致）
+stem:
+  watchdog_ms: 300
+  odom_hz: 50
+  qos: {odom: reliable, imu: reliable, scan: best_effort, cmd_vel: best_effort}
+
+# 大脑（LLM/VLM）
+brain:
+  llm_provider: deepseek
+  llm_base_url: https://api.deepseek.com
+  llm_model: deepseek-flash
+  llm_key_file: ../secrets/deepseek.key   # 纯密钥文件，权限600；不写入本配置
+  llm_timeout_s: 20
+  llm_max_tokens: 1024
+  # VLM默认继承同一provider/model/key；只有执行capture_report才发送照片。
+  vlm_timeout_s: 25
+  vlm_max_tokens: 1024
+  temperature: 0
+  plan_cache_dir: runtime/plan_cache      # 同一指令命中缓存：展位断网也能出计划
+  vlm_max_calls: 100                      # 课程口径：VLM 课内上限每组 100 次
+  detector_min_conf: 0.6                  # 独立检测器交叉确认阈值
+
+# 展示
+exhibit:
+  freeze_after_s: 2.0                     # 看板断流冻结阈值（C3）
+  chain_path: runtime/chain.jsonl
+  snapshot_dir: runtime/snapshots

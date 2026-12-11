@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.8)
+project(robot_bringup)
+find_package(ament_cmake REQUIRED)
+install(PROGRAMS scripts/odom_to_tf.py DESTINATION lib/${PROJECT_NAME} RENAME odom_to_tf)
+install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
+ament_package()
