@@ -1,0 +1,25 @@
+[Unit]
+Description=AuditBot on-device Web and direct serial control
+After=network-online.target
+Wants=network-online.target
+Conflicts=auditbot-edge@serial.service
+
+[Service]
+Type=simple
+User=auditbot
+Group=auditbot
+SupplementaryGroups=dialout
+WorkingDirectory=/opt/auditbot/robot-agent-platform
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=/etc/auditbot/direct.env
+ExecStart=/opt/auditbot/robot-agent-platform/.venv/bin/python run.py
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=5
+KillSignal=SIGINT
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,25 @@
+[Unit]
+Description=AuditBot edge component (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=auditbot
+Group=auditbot
+SupplementaryGroups=dialout
+WorkingDirectory=/opt/auditbot/robot-agent-platform
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-/etc/auditbot/edge.env
+ExecStart=/opt/auditbot/robot-agent-platform/deploy/start-edge.sh %i
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=8
+KillSignal=SIGINT
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

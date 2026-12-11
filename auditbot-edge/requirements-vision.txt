@@ -1,0 +1,5 @@
+# Install on Raspberry Pi 5 in the ROS 2 Python environment, after cv_bridge,
+# vision_msgs, tf2_ros and visualization_msgs are provided by the ROS distro.
+numpy>=1.26
+opencv-python-headless>=4.8
+onnxruntime>=1.18

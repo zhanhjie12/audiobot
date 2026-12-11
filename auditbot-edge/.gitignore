@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+data/*.db
+.env
+.env-*.tmp
+data/llm_config.json
+data/semantic_map.json

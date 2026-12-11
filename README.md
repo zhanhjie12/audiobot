@@ -1,3 +1,7 @@
+## AuditBot 树莓派网关扩展
+
+[AuditBot 本地演示与验证](auditbot-edge/README.md)提供 USB 串口网关、ROS 2/Nav2 适配、视觉处理和 Agent 模拟任务。原课程仿真工作区及其历史保留在仓库根目录。
+
 ### 任务整合（到建图）
 在linux中解压文件custom_car.tar.gz得到custom_car文件夹,把里面的custom_bot_ws文件夹单独拿出来
 

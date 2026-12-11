@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#071012" />
+    <meta name="description" content="AuditBot 单页 Agent 小车状态检测、地图监控与任务控制台" />
+    <title>AuditBot · Agent 任务驾驶舱</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <svg class="svg-sprite" aria-hidden="true">
+      <symbol id="i-device" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="13" rx="2"/><path d="M8 21h8M12 18v3M7 9h3M7 13h6"/></symbol>
+      <symbol id="i-agent" viewBox="0 0 24 24"><path d="M12 3 4.5 7.2v9.6L12 21l7.5-4.2V7.2L12 3Z"/><path d="m8 10 4-2 4 2v4l-4 2-4-2v-4Z"/></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.5c0 4.7 3.1 7.8 7.5 9.5 4.4-1.7 7.5-4.8 7.5-9.5V6L12 3Z"/><path d="m8.5 12 2.2 2.2 4.8-5"/></symbol>
+      <symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="M8.5 16.5c2-1.2.5-4.3 3.2-5.4 2.1-.9 3.1.3 4.1-2.7"/></symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/></symbol>
+      <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M8.5 21h7"/></symbol>
+      <symbol id="i-send" viewBox="0 0 24 24"><path d="m4 4 17 8-17 8 3-8-3-8Z"/><path d="M7 12h14"/></symbol>
+      <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><circle cx="12" cy="12" r="3"/><path d="M12 6v2M12 16v2M6 12h2M16 12h2"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="11" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    </svg>
+
+    <div class="workspace-shell">
+      <header class="topbar">
+        <div class="brand-block">
+          <div class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></div>
+          <div><strong>AUDITBOT</strong><span>AGENT MISSION CONTROL</span></div>
+        </div>
+        <div class="header-status" aria-label="系统连接状态">
+          <span class="connection-pill" id="platform-link"><i></i><span>平台重连中</span></span>
+          <span class="telemetry-age" id="telemetry-age">遥测 —</span>
+          <span class="mode-badge" id="robot-mode">—</span>
+        </div>
+        <div class="global-controls">
+          <label class="robot-picker"><span>当前小车</span><select id="active-robot-select" aria-label="当前小车"></select></label>
+          <button class="control-lease" id="control-lease" type="button"><i></i><span>申请控制权</span></button>
+          <button class="emergency-button" id="emergency-stop" data-estop type="button" aria-label="立即紧急停车"><svg><use href="#i-stop"/></svg><span>紧急停车</span></button>
+        </div>
+      </header>
+
+      <div class="offline-banner hidden" id="offline-banner" role="status">遥测已经过期，运动任务会被安全门拒绝。请检查树莓派、ESP32-S3 与网络连接。</div>
+
+      <main class="dashboard">
+        <section class="intro-band">
+          <div>
+            <span class="eyebrow">UNIFIED OPERATIONS DESK</span>
+            <h1>一页完成状态检测、地图监控与 Agent 控制</h1>
+            <p>Agent 读取车辆状态并生成任务；本地 Gate 校验后交给执行器，结果和证据实时返回。</p>
+          </div>
+          <div class="safety-state" id="safety-state"><i></i><span>安全门</span><strong>等待设备</strong></div>
+        </section>
+
+        <section class="primary-workspace" aria-label="地图与 Agent 操作区">
+          <article class="panel map-panel" data-module="map">
+            <header class="panel-header">
+              <div><span class="eyebrow">LIVE MAP</span><h2>小车位置与任务轨迹</h2></div>
+              <div class="panel-status"><i></i><span id="map-system-status">等待遥测</span></div>
+            </header>
+            <div class="map-stage">
+              <svg id="robot-map" viewBox="0 0 720 460" role="img" aria-label="小车实时地图、轨迹和目标点">
+                <defs>
+                  <clipPath id="map-clip"><rect x="180" y="50" width="360" height="360"/></clipPath>
+                  <pattern id="obstacle-stripes" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(35)"><rect width="4" height="8" fill="#ffc261"/><rect x="4" width="4" height="8" fill="#49371e"/></pattern>
+                  <pattern id="small-grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24"/></pattern>
+                  <filter id="map-glow"><feGaussianBlur stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+                </defs>
+                <rect class="map-grid-bg" width="720" height="460" fill="url(#small-grid)"/>
+                <rect class="map-fence" x="180" y="50" width="360" height="360" rx="10"/>
+                <!-- 实体使用世界坐标投影，裁剪范围外部分而不是将坐标挤到地图边缘。 -->
+                <g id="obstacle-layer" clip-path="url(#map-clip)"></g>
+                <g id="landmark-layer"></g>
+                <polyline id="path-line" class="path-line" points="" clip-path="url(#map-clip)"/>
+                <g id="obstacle-distance-layer" clip-path="url(#map-clip)"></g>
+                <g id="goal-marker" class="goal-marker hidden"><circle r="14"/><path d="M-20 0h40M0-20v40"/></g>
+                <g id="robot-marker" class="robot-marker"><circle r="24"/><path d="M-15-12 16 0-15 12Z"/></g>
+              </svg>
+              <div class="map-overlay top-left"><span>当前任务</span><strong id="map-mission-readout">等待任务</strong></div>
+              <div class="map-overlay bottom-left" id="map-readout">X — · Y — · YAW —</div>
+              <div class="map-legend"><span><i class="robot-dot"></i>小车</span><span><i class="goal-dot"></i>目标</span><span><i class="obstacle-dot"></i>障碍物</span><span><i class="fence-dot"></i>电子围栏</span></div>
+            </div>
+            <div class="map-footer"><span>地图 <b id="map-id">—</b></span><span>轨迹由实时遥测更新</span><span class="map-scale">比例尺 1 m</span></div>
+            <section class="obstacle-summary" aria-label="地图障碍物">
+              <div class="obstacle-summary-head"><strong>障碍物实体 <span id="obstacle-count">0 个实体</span></strong><span id="obstacle-source">等待障碍位置</span></div>
+              <ul id="obstacle-list" class="obstacle-list"></ul>
+              <p id="obstacle-caption">未上传障碍位置。</p>
+            </section>
+          </article>
+
+          <article class="panel agent-console" data-module="command-console">
+            <header class="panel-header agent-head">
+              <div><span class="eyebrow">AGENT CONTROL</span><h2>检测并控制小车</h2></div>
+              <span class="model-badge" id="active-model">LOCAL RULES</span>
+            </header>
+            <div class="agent-selector-row">
+              <label>执行 Agent<select id="agent-select" aria-label="执行 Agent"></select></label>
+              <button class="button scan-button" id="agent-inspect-btn" type="button"><svg><use href="#i-scan"/></svg><span>运行 Agent 检测</span></button>
+            </div>
+            <div data-module="agent-diagnostics"><div class="inspection-summary" id="agent-inspection-summary"></div><div class="agent-health-grid" id="agent-health-grid"></div></div>
+            <div class="chat-log" id="chat-log" aria-live="polite">
+              <div class="chat-message agent"><small>EDGE AGENT</small><p>已就绪。可以先检测小车，也可以直接输入“前往 A 标志物”。</p></div>
+            </div>
+            <div class="prompt-row" aria-label="快捷指令">
+              <button data-prompt="前往 A 标志物" type="button">前往 A 点</button>
+              <button data-prompt="巡查 A 区，发现杯子则靠近到 0.5 米拍照存证，然后返回起点" type="button">巡查 A 区</button>
+              <button data-prompt="返回充电站" type="button">返回充电站</button>
+              <button data-prompt="小车当前位置和电量怎么样" type="button">查询状态</button>
+            </div>
+            <form id="mission-input-form" class="command-form">
+              <label for="mission-input" class="sr-only">输入小车控制指令</label>
+              <input id="mission-input" autocomplete="off" placeholder="输入指令，例如：前往 A 标志物" />
+              <button class="voice-button" id="voice-input" type="button" aria-label="使用中文语音输入" aria-pressed="false" title="语音转写后请确认并发送"><svg><use href="#i-mic"/></svg></button>
+              <button id="command-submit" type="submit" aria-label="提交 Agent 指令"><svg><use href="#i-send"/></svg></button>
+            </form>
+            <p class="local-rule-note"><svg><use href="#i-shield"/></svg>文字或语音均只生成任务级技能；速度和急停由边缘安全链控制。</p>
+            <div class="agent-result" id="agent-result" aria-live="polite"></div>
+          </article>
+        </section>
+
+        <!--
+          实时遥测是驾驶舱的固定摘要区。卡片内容由 cockpit.js 根据同一份
+          robot.state 生成，避免状态、地图和安全门各自解释一套数据。
+        -->
+        <section class="panel telemetry-panel" data-module="robot-status" aria-labelledby="telemetry-title">
+          <header class="panel-header telemetry-header">
+            <div>
+              <span class="eyebrow">LIVE TELEMETRY</span>
+              <h2 id="telemetry-title">小车实时监控</h2>
+              <p>通信延迟表示树莓派到平台的 WebSocket 往返时间：≤ 80 ms 良好，81–200 ms 偏高，&gt; 200 ms 过高。</p>
+            </div>
+            <div class="telemetry-summary offline" id="telemetry-summary" role="status"><i></i><span>等待设备接入</span></div>
+          </header>
+          <div class="metric-grid" id="metric-grid" aria-label="车辆实时指标"></div>
+        </section>
+
+        <section class="operations-grid" aria-label="任务执行与安全结果">
+          <article class="panel mission-panel" data-module="mission-result">
+            <header class="panel-header"><div><span class="eyebrow">EXECUTION RESULT</span><h2>任务执行与返回结果</h2></div><span id="mission-count">0 项</span></header>
+            <div id="mission-execution" aria-live="polite"></div>
+            <div class="plan-body" id="current-plan"></div>
+            <div class="recent-missions" id="recent-missions"></div>
+          </article>
+          <article class="panel gate-panel" data-module="safety">
+            <header class="panel-header"><div><span class="eyebrow">SAFETY GATE</span><h2>最近一次安全检查</h2></div></header>
+            <div class="gate-checks" id="gate-checks"></div>
+          </article>
+          <article class="panel layer-panel">
+            <header class="panel-header"><div><span class="eyebrow">THREE LAYERS</span><h2>Agent 检测链路</h2></div></header>
+            <div class="layer-grid" id="layer-grid"></div>
+          </article>
+        </section>
+
+        <section class="secondary-grid">
+          <article class="panel signal-panel">
+            <header class="panel-header"><div><span class="eyebrow">MOTION SIGNAL</span><h2>速度与障碍趋势</h2></div><span>最近 30 个采样</span></header>
+            <div class="chart-wrap"><svg viewBox="0 0 760 170" preserveAspectRatio="none" aria-label="速度和障碍距离趋势图"><g class="chart-grid"><path d="M0 25H760M0 70H760M0 115H760M0 160H760"/></g><polyline id="speed-line" class="speed-line"/><polyline id="obstacle-line" class="obstacle-line"/></svg><div class="chart-key"><span><i class="speed-key"></i>线速度 m/s</span><span><i class="obstacle-key"></i>障碍距离 m</span></div></div>
+          </article>
+          <article class="panel activity-panel">
+            <header class="panel-header"><div><span class="eyebrow">LIVE ACTIVITY</span><h2>系统事件</h2></div><span id="ledger-state">审计 —</span></header>
+            <div class="activity-feed" id="activity-feed"></div>
+          </article>
+        </section>
+
+        <details class="panel advanced-panel">
+          <summary><span><b>设备、Agent 与安全配置</b><small>展开后可修改边缘策略、连接模型和创建数字孪生</small></span><i>+</i></summary>
+          <div class="advanced-grid">
+            <section class="advanced-section">
+              <div class="subhead"><span class="eyebrow">LOCAL POLICY</span><h3>边缘安全策略</h3></div>
+              <form id="safety-policy-form">
+                <label>最大线速度 <output id="speed-limit-output">0.25 m/s</output><input id="speed-limit" name="speed_limit" type="range" min="0.05" max="0.50" step="0.05" /></label>
+                <label class="toggle-line"><span><b>电子围栏</b><small>限制自主导航目标范围</small></span><input id="fence-enabled" name="fence_enabled" type="checkbox" /></label>
+                <div class="form-actions"><button class="button primary" type="submit">保存安全策略</button><button class="button secondary" data-estop-reset type="button">人工复位急停</button></div>
+              </form>
+            </section>
+            <section class="advanced-section">
+              <div class="subhead"><span class="eyebrow">ROBOT GATEWAY</span><h3>真实小车连接</h3></div>
+              <p class="section-copy">树莓派通过 WiFi 主动连接平台，持续回传遥测并接收任务。下面列出整条连接链路使用的接口。</p>
+              <div class="gateway-address"><code id="gateway-url">ws://127.0.0.1:8000/ws/robot/{robot_id}</code><button id="copy-gateway" type="button" aria-label="复制 Gateway 地址"><svg><use href="#i-copy"/></svg></button></div>
+              <!--
+                端口清单同时服务于本机调试和真实车部署。Web、REST 与两个
+                WebSocket 路径共用 TCP 8000；ESP32 链路是串口波特率，不是网络端口。
+              -->
+              <dl class="connection-specs" aria-label="平台与小车连接接口">
+                <div><dt>Web 控制台 / REST</dt><dd><code>TCP 8000</code><small>浏览器访问与 API 请求</small></dd></div>
+                <div><dt>浏览器实时通道</dt><dd><code>/ws/platform</code><small>同一 TCP 8000 端口</small></dd></div>
+                <div><dt>小车 Gateway</dt><dd><code>/ws/robot/{robot_id}</code><small>同一 TCP 8000 端口</small></dd></div>
+                <div><dt>树莓派 ↔ ESP32-S3</dt><dd><code>USB 串口 · 115200 baud</code><small>默认波特率，不是 TCP 端口</small></dd></div>
+              </dl>
+              <div class="inline-actions"><button class="button secondary" id="add-robot-btn" type="button"><svg><use href="#i-plus"/></svg>创建数字孪生</button><button class="button secondary" id="add-agent-btn" type="button"><svg><use href="#i-plus"/></svg>创建 Agent</button><button class="button secondary" id="verify-ledger" type="button"><svg><use href="#i-check"/></svg>校验审计链</button></div>
+            </section>
+            <section class="advanced-section">
+              <div class="subhead with-status"><div><span class="eyebrow">CLOUD MODEL</span><h3>LLM 连接</h3></div><span class="status-badge" id="llm-status">本地降级</span></div>
+              <form id="llm-config-form">
+                <label>API Base URL<input name="base_url" value="https://api.openai.com/v1" /></label>
+                <label>模型名称<input name="model" placeholder="支持工具调用的模型" /></label>
+                <label>API Key<input name="api_key" type="password" autocomplete="off" placeholder="仅保存于后端进程内存" /></label>
+                <input name="provider" type="hidden" value="OpenAI compatible" />
+                <button class="button primary" type="submit">保存模型配置</button>
+              </form>
+            </section>
+          </div>
+        </details>
+      </main>
+    </div>
+
+    <dialog id="robot-dialog" class="modal"><form id="robot-form"><button type="button" class="modal-close" data-close-dialog="robot-dialog" aria-label="关闭"><svg><use href="#i-close"/></svg></button><span class="eyebrow">DIGITAL TWIN</span><h2>创建数字孪生</h2><p>真实机器人通过 Gateway 主动注册，这里只创建本地仿真实例。</p><label>机器人 ID<input name="robot_id" value="auditbot-sim-002" pattern="[a-zA-Z0-9_-]+" required /></label><label>显示名称<input name="name" value="AuditBot 数字孪生 02" required /></label><button class="button primary" type="submit">创建并连接</button></form></dialog>
+    <dialog id="agent-dialog" class="modal"><form id="agent-form"><button type="button" class="modal-close" data-close-dialog="agent-dialog" aria-label="关闭"><svg><use href="#i-close"/></svg></button><span class="eyebrow">AGENT PROFILE</span><h2>创建任务 Agent</h2><label>Agent 名称<input name="name" value="巡检任务 Agent" required /></label><label>职责描述<input name="description" value="负责任务规划、状态检测与安全降级" /></label><fieldset><legend>允许工具</legend><label><input type="checkbox" name="tools" value="get_robot_state" checked />状态查询</label><label><input type="checkbox" name="tools" value="navigate_to_landmark" checked />标志物导航</label><label><input type="checkbox" name="tools" value="run_inspection_mission" checked />原子巡检任务</label><label><input type="checkbox" name="tools" value="return_home" checked />安全返航</label><label><input type="checkbox" name="tools" value="start_exploration" />自主探索</label><label><input type="checkbox" name="tools" value="stop_robot" checked />安全停止</label></fieldset><label>系统提示<textarea name="prompt" rows="4">你是 AuditBot 任务 Agent。先检查小车状态，只生成任务级计划，并优先保证人员和设备安全。</textarea></label><button class="button primary" type="submit">创建 Agent</button></form></dialog>
+
+    <div class="toast-region" id="toast-region" aria-live="polite"></div>
+    <script type="module" src="/static/js/app.js"></script>
+  </body>
+</html>

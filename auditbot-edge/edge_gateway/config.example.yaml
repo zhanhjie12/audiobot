@@ -1,0 +1,30 @@
+robot_id: auditbot-real-001
+name: AuditBot 实车 01
+# Web/API 与 Robot Gateway 共用平台 TCP 8000；客户端会自动补全
+# /ws/robot/{robot_id}。跨公网部署时改用 wss:// 并由反向代理终止 TLS。
+server_url: ws://127.0.0.1:8000
+mode: mock
+map_id: term2-demo-v1
+# 完整遥测比心跳更大，因此频率较低；两者必须保持大于 0。
+telemetry_hz: 2.0
+heartbeat_hz: 4.0
+# 以下阈值在树莓派本地执行，不依赖 Agent 或平台在线。
+min_battery: 10.0
+min_obstacle_m: 0.25
+max_linear: 0.25
+max_angular: 1.0
+pose_timeout_s: 0.8
+scan_timeout_s: 1.0
+stem_timeout_s: 0.8
+fence_margin_m: 0.15
+fence:
+  - [-4.0, -4.0]
+  - [4.0, -4.0]
+  - [4.0, 4.0]
+  - [-4.0, 4.0]
+home: {x: 0.0, y: 0.0, yaw: 0.0}
+landmarks:
+  A标志物: {x: 3.2, y: 2.1, yaw: 1.57}
+  充电站: {x: 0.0, y: 0.0, yaw: 0.0}
+  出口: {x: -3.4, y: 2.8, yaw: 3.14}
+  巡检点B: {x: 2.6, y: -2.4, yaw: -1.57}
