@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SIM_DIR="$ROOT_DIR/embodied-sim-lite"
+PYTHON_BIN="${PYTHON_BIN:-python3}"
 WS_DIR="$ROOT_DIR/ros2_slam_ws"
 
 ROS_DISTRO_NAME="${ROS_DISTRO:-humble}"
@@ -16,6 +16,7 @@ usage() {
 Usage: ./run_web_system.sh [options]
 
 Options:
+  --check-sim          Check the pinned scripts without starting ROS or the server.
   --rebuild             Rebuild custom_slam before launching.
   --fresh               Stop existing project processes before launching.
   --no-rviz            Do not start RViz2.
@@ -27,6 +28,9 @@ EOF
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --check-sim)
+      exec "$PYTHON_BIN" "$ROOT_DIR/tools/prepare_sim.py"
+      ;;
     --rebuild)
       REBUILD=1
       FRESH_START=1
@@ -68,6 +72,7 @@ ROS_SETUP="/opt/ros/${ROS_DISTRO_NAME}/setup.bash"
 WS_SETUP="$WS_DIR/install/setup.bash"
 STAMP="$(date +%Y%m%d_%H%M%S)"
 LOG_DIR="$ROOT_DIR/logs/web_system_${STAMP}"
+SIM_DIR="$LOG_DIR/sim"
 
 PIDS=()
 NAMES=()
@@ -112,7 +117,11 @@ source_workspace_if_present() {
 }
 
 web_is_ready() {
-  python3 -c "import socket; s = socket.create_connection(('127.0.0.1', 8000), 1); s.close()" >/dev/null 2>&1
+  "$PYTHON_BIN" -c "from http.client import HTTPConnection
+conn = HTTPConnection('127.0.0.1', 8000, timeout=1)
+conn.request('GET', '/')
+page = conn.getresponse().read(16384)
+raise SystemExit(0 if b'Embodied-SimLite' in page else 1)" >/dev/null 2>&1
 }
 
 wait_for_web() {
@@ -124,10 +133,6 @@ wait_for_web() {
     fi
     if [[ -n "$web_pid" ]] && ! kill -0 "$web_pid" >/dev/null 2>&1; then
       return 1
-    fi
-    if [[ -n "$web_pid" && "$elapsed" -ge 5 ]]; then
-      echo "[WARN] Web port check did not pass, but the Web process is still running; continuing."
-      return 0
     fi
     sleep 1
   done
@@ -191,7 +196,7 @@ start_web() {
   echo "[INFO] Starting Web simulation..."
   (
     cd "$SIM_DIR"
-    exec python3 ProductV1.0.py
+    exec "$PYTHON_BIN" ProductV1.0.py
   ) >"$LOG_DIR/web.log" 2>&1 &
   local pid=$!
   WEB_STARTED=1
@@ -210,7 +215,7 @@ start_bridge() {
     source_ros
     source_workspace_if_present
     cd "$SIM_DIR"
-    exec python3 sim_ros2_bridgeV1.0.py
+    exec "$PYTHON_BIN" sim_ros2_bridgeV1.0.py
   ) >"$LOG_DIR/bridge.log" 2>&1 &
   register_pid "bridge" "$!" 1
 }
@@ -281,8 +286,7 @@ monitor_required_processes() {
 }
 
 main() {
-  require_file "$SIM_DIR/ProductV1.0.py" "Web simulation"
-  require_file "$SIM_DIR/sim_ros2_bridgeV1.0.py" "ROS2 bridge"
+  "$PYTHON_BIN" "$ROOT_DIR/tools/prepare_sim.py" --output "$SIM_DIR"
   require_file "$ROS_SETUP" "ROS setup file"
   mkdir -p "$LOG_DIR"
   export ROS_LOG_DIR="$LOG_DIR/ros"

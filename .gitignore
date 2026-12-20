@@ -6,3 +6,7 @@ ros2_slam_ws/log/
 课件PPT/
 #忽略日志
 logs/
+.venv*/
+__pycache__/
+*.pyc
+platform.env

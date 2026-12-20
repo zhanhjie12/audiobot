@@ -18,7 +18,7 @@ source .venv/bin/activate
 python -m pip install -r requirements-robot.txt -r requirements-dev.txt
 ```
 
-ROS 的 Python 包和 OpenCV 通过系统环境提供；检测器还需要 Ultralytics、NumPy，离线语音需要 Vosk 和 ALSA。虚拟环境使用 `--system-site-packages`，不要复制其他机器的 `.venv`。
+ROS 的 Python 包和 OpenCV 通过系统环境提供。RT-DETRv2-S 使用 Transformers、PyTorch 和 TorchVision，YOLO 后端使用 Ultralytics。离线语音需要 Vosk 和 ALSA。虚拟环境使用 `--system-site-packages`，不要复制其他机器的 `.venv`。
 
 拉取固定版本的 Agent 和消息包并构建：
 
@@ -34,7 +34,7 @@ colcon build --symlink-install
 
 ## 模型
 
-按 [models/README.md](../models/README.md) 下载并校验 YOLO 与 Vosk。模型放入仓库根目录的 `models/`，文件名与现有配置一致。缺少 YOLO 权重时实车配置检查会拒绝启动，避免静默失去检测功能。
+按 [models/README.md](../models/README.md) 下载并校验 RT-DETRv2-S 与 Vosk，放入仓库根目录的 `models/`。如果选定检测器的本地文件或依赖缺失，实车配置检查会在启动前给出错误。
 
 ## ESP32-S3 固件
 

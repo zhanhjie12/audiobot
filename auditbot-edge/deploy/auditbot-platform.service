@@ -1,0 +1,25 @@
+[Unit]
+Description=AuditBot device platform (loopback only)
+After=network.target
+
+[Service]
+Type=simple
+User=auditbot
+Group=auditbot
+WorkingDirectory=/opt/auditbot/auditbot-edge
+EnvironmentFile=/etc/auditbot/platform.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+StateDirectory=auditbot-platform
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/opt/auditbot/auditbot-edge/.venv/bin/python run.py --mode platform --require-gateway-token
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+
+[Install]
+WantedBy=multi-user.target

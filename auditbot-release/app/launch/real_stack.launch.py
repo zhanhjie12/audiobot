@@ -76,6 +76,7 @@ def setup(context):
     if cfg["real"].get("detector_model"):
         detector = ExecuteProcess(cmd=["python3", str(ROOT / "sensors/detector_node.py"),
             "--model", str(cfg["real"]["detector_model"]),
+            "--backend", cfg["real"].get("detector_backend", "yolo"),
             "--conf", str(cfg["brain"]["detector_min_conf"])], output="screen")
         managed.append(detector)
     handlers = [RegisterEventHandler(OnProcessExit(target_action=p,

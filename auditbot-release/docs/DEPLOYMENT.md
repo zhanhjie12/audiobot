@@ -6,7 +6,7 @@
 
 编辑 `app/brain/config_exhibit.yaml` 中的 `real.camera_device` 和 `real.laser_port`，使用本机实际设备路径。离线语音默认麦克风为 `plughw:CARD=Camera,DEV=0`，可用 `arecord -L` 查看。ESP32 Agent 使用另一个串口，波特率 921600。
 
-地图、测量记录和 YOLO 权重的相对路径由配置加载器按 `app/` 解析，不依赖终端的当前目录。默认使用实车配置；孪生仍使用 `app/brain/config.yaml`。
+地图、测量记录和检测模型的相对路径由配置加载器按 `app/` 解析。默认使用实车配置；孪生使用 `app/brain/config.yaml`。
 
 ## 安装服务
 

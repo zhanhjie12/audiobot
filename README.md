@@ -1,276 +1,87 @@
-## AuditBot 当前发布版
+# AuditBot · 室内巡检与寻物机器人
 
-[AuditBot 实车与数字孪生发布版](auditbot-release/README.md)包含 ESP32-S3 / ESP-IDF 固件、树莓派 ROS 2 Jazzy 与 Nav2、看板和数字孪生。进入 auditbot-release 目录后按该版 README 操作。[验证记录](auditbot-release/docs/VALIDATION.md)列出了独立的软件与硬件验收范围。
+> **“去 A 区找杯子，找到后停车拍照。”**
 
-## AuditBot 树莓派网关扩展
+AuditBot 把这句话拆成导航和搜索两步。树莓派检查目标区域、规划路线并处理相机画面，ESP32-S3 负责四轮速度闭环和停车保护。**如果小车停稳后看不到杯子，任务会报告未确认，不会把旋转时的旧画面当作成功照片。**
 
-[AuditBot 本地演示与验证](auditbot-edge/README.md)提供 USB 串口网关、ROS 2/Nav2 适配、视觉处理和 Agent 模拟任务。原课程仿真工作区及其历史保留在仓库根目录。
+[运行数字孪生](#运行数字孪生) · [查看联调平台](#联调平台有两个入口) · [复现异常场景](#复现异常场景) · [实车部署说明](auditbot-release/docs/DEPLOYMENT.md)
 
-### 任务整合（到建图）
-在linux中解压文件custom_car.tar.gz得到custom_car文件夹,把里面的custom_bot_ws文件夹单独拿出来
+## 从一句指令到一张可信的照片
 
-```
-#前置：下载cartographer
-sudo apt update
-sudo apt install ros-humble-cartographer
-sudo apt install ros-humble-cartographer-ros
-
-#打开终端
-cd custom_bot_ws
-#编译(对里面文件修改均需重新编译)
-rm -rf build/install/log/
-colcon build --symlink-install
-#初始化
-source install/setup.bash
-#执行launch启动
-ros2 launch custom_nav_pkg slam_launch.py
-#在 RViz2 中，添加几个组件观察：
-#添加 Map 组件，将 Topic 设为 /map。
-#添加 LaserScan 组件，将 Topic 设为 /scan。
-#添加 RobotModel 组件，以显示你的小车模型。
-确保全局的 Fixed Frame 设置为 odom或者map。
-
-#新开终端控制小车
-source ~/custom_bot_ws/install/setup.bash
-ros2 run teleop_twist_keyboard teleop_twist_keyboard
-
-#建完保存地图(新开终端)
-cd custom_bot_ws/src/custom_nav_pkg/outputs
-ros2 run nav2_map_server map_saver_cli -f map_1
+```mermaid
+flowchart TD
+    A["网页下发任务"] --> B["规划动作序列"]
+    B --> C{"动作、参数和目标区域是否合法？"}
+    C -->|否| X["拒绝执行，返回原因"]
+    C -->|是| D["Nav2 导航至 A 区"]
+    D --> E{"旋转搜索一圈内发现杯子？"}
+    E -->|否| F["停车，记录未找到"]
+    E -->|是| G["停车并检查里程计"]
+    G --> H{"停稳后的新画面仍有目标？"}
+    H -->|是| I["保存照片及检测时间戳"]
+    H -->|否| J["放弃旧帧，记录未确认"]
 ```
 
+| 工程问题 | 处理方式 | 实现与测试 |
+| --- | --- | --- |
+| 模型给出的坐标越界怎么办？ | 先检查动作白名单、参数类型和目标点到围栏的距离。通过检查后才执行导航。 | [计划校验](auditbot-release/app/brain/gate.py) · [任务执行](auditbot-release/app/brain/mission.py) |
+| 旋转中的画面能证明停车后还看得到目标吗？ | 将检测与图像时间戳关联，停稳后重新取帧并核对目标类别、置信度和车身运动状态。 | [视觉复核](auditbot-release/app/brain/ros_robot.py) · [搜寻测试](auditbot-release/app/tests/test_scan_capture.py) |
+| 车轮换向或通信中断时如何处理？ | 换向时清除积分项。实车发布版连续 300 ms 未收到速度指令就清零输出，解除急停后等待新指令。 | [底盘控制器](auditbot-release/firmware/esp32s3/main/drive_controller.c) · [主机测试](auditbot-release/firmware/esp32s3/tests/test_drive_controller.c) |
 
+## 检测模型如何接入任务执行
 
+[展位配置](auditbot-release/app/brain/config_exhibit.yaml)使用 **RT-DETRv2-S**。相机输入为 BGR 格式，推理前转为 RGB，模型输出按原图尺寸还原并裁剪。RT-DETRv2 与 YOLO 使用不同的类别编号，系统把 RT-DETRv2 的类别转换成名称，让两条路径都能识别同一个 `cup` 目标。检测结果沿用相机帧的时间戳，供停车后复核。
 
+[后端实现](auditbot-release/app/sensors/detection_models.py) · [ROS 消息转换](auditbot-release/app/sensors/detector_node.py) · [边界框和类别测试](auditbot-release/app/tests/test_detection_models.py) · [下载并校验权重](auditbot-release/models/README.md)
 
-***
+## 运行数字孪生
 
-# 前三周任务：Gazebo+Rviz2:加载场景及机器人
-
-## custom_bot.urdf
-
-AI写的机器人配置文件  
-可从仓库下载至本地
-
-## 命令行启动Gazebo+Rviz2
-
-### 终端1
-
-``` bash
-# 1. 告诉 Gazebo 去哪儿找 TB3 的模型
-export GAZEBO_MODEL_PATH=$GAZEBO_MODEL_PATH:/opt/ros/humble/share/turtlebot3_gazebo/models
-
-# 2. 尝试启动世界 (放在后台)
-source /opt/ros/humble/setup.bash #激活ros2环境,如果不想每个终端内都敲一遍,可写进.bashrc文件
-killall -9 gzserver gzclient #  清除先前开启的gazebo线程
-gazebo /opt/ros/humble/share/turtlebot3_gazebo/worlds/turtlebot3_world.world -s libgazebo_ros_init.so -s libgazebo_ros_factory.so &
-
-# 3.加载机器人(确保当前目录下有custom_bot.urdf文件)
-# 两条命令需一起执行
-ros2 run gazebo_ros spawn_entity.py -entity my_custom_bot -file custom_bot.urdf -x -2.0 -y -0.5 -z 0.2 &
-ros2 run robot_state_publisher robot_state_publisher custom_bot.urdf
-```
-
-### 终端2
-
-``` bash
-# 终端 2：启动 RViz2
-source /opt/ros/humble/setup.bash
-ros2 run rviz2 rviz2
-```
-
-### 终端3
-
-``` bash
-# 终端 3：启动键盘控制
-source /opt/ros/humble/setup.bash
-ros2 run teleop_twist_keyboard teleop_twist_keyboard
-```
-
-# 第四周任务：输出机器人状态信息
-
-## RobotStateMonitor.py
-
-机器人状态信息监控及广播脚本  
-加载场景及机器人后终端输入
-
-``` bash
-python3 RobotStateMonitor.py
-#示例输出:
-[INFO] [1774603425.211133688] [robot_state_monitor]: State Update:
-{
-  "pose": {
-    "x": -2.0118343513338512,
-    "y": -0.7696763376050626
-  },
-  "battery": 100.0
-}
-```
-
-# 第五周任务: slam建图
-
-## 1.安装依赖包
-
-``` bash
-# 安装核心依赖包
-sudo apt install ros-humble-slam-toolbox
-sudo apt install ros-humble-navigation2 ros-humble-nav2-bringup
-sudo apt install ros-humble-turtlebot4-simulator
-
-# 安装辅助工具 (用于 TF 调试和键盘控制)
-sudo apt install ros-humble-tf2-tools
-sudo apt install ros-humble-teleop-twist-keyboard
-```
-
-## 2.创建slam包，配置核心文件
-
-可参考仓库下ros2_slam_ws文件夹
-
-## 3.启动建图
-
-先启动仿真世界，加载小车(见上文)  
-激活SLAM算法，新开终端：
-
-``` bash
-cd ros2_slam_ws
-source install/setup.bash
-ros2 launch custom_slam slam_launch.py
-#如果要重新建图,在当前终端下按 Ctrl + C 终止进程，然后重新运行启动命令
-```
-
-参考手册配置rviz2窗口  
-打开遥控终端控制小车移动(见上文)  
-注意速度要很低，保证建图效果  
-
-***
-
-# 终版项目路线：Embodied-SimLite + ROS2 + SLAM + Nav2
-
-参照 `课件PPT/课件_11综合项目设计与实现.pdf` 和
-`课件PPT/课件_12项目测试与展示.pdf`，终版路线以 Web 端
-Embodied-SimLite 仿真为物理环境，ROS2 侧完成 SLAM、前沿探索、Nav2
-导航、地图评估和状态机恢复。
-
-## 已补齐的 ROS2 工作区能力
-
-核心代码位于：
+在 Ubuntu 和 Python 3.12 环境下，从仓库根目录执行以下命令。演示使用模拟运动、检测和画面，无需控制板、ROS、模型权重或 API 密钥。
 
 ```bash
-ros2_slam_ws/src/custom_slam
+cd auditbot-release
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+bash app/launch/run_twin.sh
 ```
 
-新增内容：
+打开 [本地看板](http://127.0.0.1:5000/?exhibit=1)。分别尝试“去 A 区”和“去 A 区找杯子，停车拍照”。第一条只要求导航，第二条还会触发搜索和拍照。是否找到目标取决于模拟场景，成功和未找到两种结果都可以在[测试用例](auditbot-release/app/tests/test_scan_capture.py)中查看。
 
-- `launch/system_launch.py`：一键启动 Web 路线的 SLAM + Nav2 + 综合项目节点。
-- `launch/slam_web_launch.py`：启动 Web 路线 SLAM Toolbox。
-- `launch/nav2_web_launch.py`：启动 Nav2、前沿探索、地图评估、状态机。
-- `scripts/exploration_node.py`：前沿检测、聚类过滤、目标评分。
-- `scripts/map_evaluator.py`：地图覆盖率、前沿数量、验收状态评估。
-- `scripts/state_manager.py`：IDLE / EXPLORATION / NAVIGATION / MAP_EVALUATION / ERROR / RECOVERY / FINISH 状态机。
-- `config/*_web_params.yaml`：Web 路线专用参数，避免 `/clock` 缺失导致的时间同步问题。
+## 联调平台有两个入口
 
-详细对照分析见：
+[auditbot-edge](auditbot-edge/README.md) 是独立的联调项目。它和上面的数字孪生使用不同的后端入口。请在单独的 Python 虚拟环境中运行。
+
+| 入口 | 适合验证什么 | 代码 |
+| --- | --- | --- |
+| 语义工作台 `python run.py` | 在“模拟联调”中启动模拟车，选择“本地演示”，观察任务准备、人工确认、执行和结果验收。 | [任务流程](auditbot-edge/docs/AGENT_LOOP.md) · [Agent 执行器](auditbot-edge/backend/agent_runtime.py) |
+| 设备联调平台 `python run.py --mode platform` | 查看设备状态和控制权，验证 WebSocket 命令、遥测及回执。默认工作台不会挂载这组接口。 | [平台后端](auditbot-edge/backend/app.py) · [控制台](auditbot-edge/frontend) · [网关协议](auditbot-edge/docs/GATEWAY_PROTOCOL.md) |
+
+两种模式默认使用 8000 端口。同时运行时可为平台指定 `--port 8001`。查看[本地模拟网关与云端部署步骤](auditbot-edge/docs/PLATFORM_DEPLOYMENT.md)和 [systemd 服务模板](auditbot-edge/deploy/auditbot-platform.service)。
+
+**断线重试场景**　 浏览器通过 `/ws/platform` 接收状态，树莓派网关通过 `/ws/robot/{robot_id}` 连接平台。平台用[控制权租约](auditbot-edge/backend/control_lease.py)限制多端抢占。网关按 `command_id` 缓存结果，重复收到同一命令时回放已有回执。缓存只在当前进程内有效。详见[网关执行器](auditbot-edge/edge_gateway/runtime.py)。
+
+## 复现异常场景
+
+以下命令从仓库根目录运行。这些测试都使用模拟输入，既不驱动实车，也不需要调用在线模型。
 
 ```bash
-ros2_slam_ws/src/custom_slam/docs/project_gap_analysis.md
+cd auditbot-edge
+python -m pip install -r requirements.txt
+python tools/verify_demo.py
+python -m unittest discover -s tests -q
 ```
 
-3 分钟连续演示视频脚本见：
+| 场景 | 可观察的结果 | 用例 |
+| --- | --- | --- |
+| 同一导航命令到达两次 | 首次返回接受、启动和成功状态，再次发送只收到缓存的成功回执。 | [命令幂等](auditbot-edge/tests/test_edge_gateway.py) |
+| 定位或激光数据过期 | 网关拒绝继续执行依赖该数据的命令。 | [反馈时效校验](auditbot-edge/tests/test_edge_gateway.py) |
+| 模拟任务中途断开连接 | 原任务终止，重连后不会自动恢复运动。 | [会话与取消](auditbot-edge/tests/test_agent_runtime.py) |
 
-```bash
-ros2_slam_ws/src/custom_slam/docs/demo_video_3min_script.md
-```
+联调套件包含[控制台快照、网关鉴权与心跳回执测试](auditbot-edge/tests/test_platform_entry.py)。实车发布版的应用层回归、固件主机测试和 ROS 验证范围另见[发布验证记录](auditbot-release/docs/VALIDATION.md)。
 
-## 一键启动
+## 部署与验证范围
 
-推荐直接使用根目录脚本同时启动 Web 仿真、ROS2 桥接器、综合系统和 RViz2：
-
-```bash
-./run_web_system.sh
-```
-
-脚本会自动：
-
-- 启动 `embodied-sim-lite/ProductV1.0.py`，浏览器访问 `http://localhost:8000`。
-- 启动 `embodied-sim-lite/sim_ros2_bridgeV1.0.py`。
-- 启动 `ros2 launch custom_slam system_launch.py`。
-- 启动 `rviz2`。
-- 将日志写入 `logs/web_system_时间戳/`。
-
-如果改过 ROS2 包，需要重新构建后启动：
-
-```bash
-./run_web_system.sh --rebuild
-```
-
-`--rebuild` 会先停止旧的 Web 仿真、ROS2 桥接器和综合系统进程，避免端口 8000 上仍然运行旧版 `ProductV1.0.py`。
-
-如果只想不重建、但强制重启旧进程：
-
-```bash
-./run_web_system.sh --fresh
-```
-
-如果只想开 Web + ROS2 系统，不自动打开 RViz2：
-
-```bash
-./run_web_system.sh --no-rviz
-```
-
-按 `Ctrl+C` 会停止脚本本次启动的后台进程。
-
-## 手动运行顺序
-
-终端 1：启动 Web 仿真。
-
-```bash
-cd embodied-sim-lite
-python3 ProductV1.0.py
-```
-
-浏览器打开：
-
-```text
-http://localhost:8000
-```
-
-终端 2：启动 ROS2 桥接器。
-
-```bash
-cd embodied-sim-lite
-source /opt/ros/humble/setup.bash
-python3 sim_ros2_bridgeV1.0.py
-```
-
-终端 3：启动终版综合系统。
-
-```bash
-cd ros2_slam_ws
-source /opt/ros/humble/setup.bash
-colcon build --symlink-install --packages-select custom_slam
-source install/setup.bash
-ros2 launch custom_slam system_launch.py
-```
-
-演示恢复状态机：
-
-```bash
-ros2 topic pub --once /system_command std_msgs/msg/String "{data: INJECT_ERROR}"
-```
-
-## 动态障碍与建图雷达分流
-
-为了避免移动障碍物在 SLAM 地图中留下黑色“假墙”，Web 路线现在发布两套雷达：
-
-- `/scan`：只包含静态墙体，供 `slam_toolbox` 建图使用。
-- `/scan_nav`：包含静态墙体和移动障碍，供 Nav2 `local_costmap` 动态避障使用。
-
-RViz2 推荐显示：
-
-- `Map: /map`，检查静态地图是否干净。
-- `LaserScan: /scan_nav`，查看移动障碍是否被实时扫到。
-- `Marker: /scan_nav_rays`，显示红色整条雷达射线。
-- `Marker: /nav_goal_marker`，显示当前自主探索导航目的点。
-- `Map: /local_costmap/costmap`，查看移动障碍形成的临时代价。
-
-因此移动障碍不会被写进 `/map`，但小车仍会通过局部代价地图识别并绕开它。
+- **实车端**　[安装说明](auditbot-release/docs/INSTALL.md)与[部署说明](auditbot-release/docs/DEPLOYMENT.md)覆盖 ROS 2 Jazzy、Nav2、micro-ROS 和树莓派服务。换场地后需要重新测量地图及运行边界。基础配置保留 YOLO，展位配置选用 RT-DETRv2-S。仓库不含权重。树莓派推理帧率和精确测距仍需现场验证。
+- **设备接入**　[设备平台部署](auditbot-edge/docs/PLATFORM_DEPLOYMENT.md)采用单进程和 SSH 隧道，包含模拟网关验收步骤。另见[树莓派直连协议](auditbot-edge/docs/DIRECT_CONTROL.md)。真实云主机与实车的联合验收尚未完成。
+- **课程仿真**　按[仿真说明](docs/SIMULATION.md)初始化 Git 子模块后，执行 `bash run_web_system.sh --check-sim` 检查启动文件。完整建图和导航需要 ROS 2 Humble。[原课程记录](docs/COURSE_HISTORY.md)保留了早期实验步骤。

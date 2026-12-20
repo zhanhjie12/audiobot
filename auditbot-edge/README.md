@@ -7,7 +7,7 @@
 > 当前默认入口已重构为 **语义 LLM 工作台**（依据 C05 / C06 课程流程）。
 > 现支持树莓派托管网页、WebSocket 手动控制和 USB 串口网关，见 [直连部署与固件协议](docs/DIRECT_CONTROL.md)。
 > 启动方式、模型环境变量及 JSON 契约见 [LLM 工作台说明](docs/LLM_STUDIO.md)。
-> 以下为保留的旧版小车控制平台说明，其控制路由不在当前默认服务中启用。
+> **设备联调平台**运行 `python run.py --mode platform`，可接入独立网关。见[本机模拟、云主机部署与故障排查](docs/PLATFORM_DEPLOYMENT.md)。
 
 面向 **ESP32-S3 + 树莓派 5 8GB** 智能小车的本地 Agent 控制与审计平台。
 
@@ -32,9 +32,9 @@ python run.py
 | 目标感知 | [ONNX 检测](edge_gateway/ros_nodes/detector_node.py)与[语义地图](edge_gateway/ros_nodes/semantic_mapper_node.py)分离，离线验证 NMS 和基于时标的投影 |
 | Agent 执行 | [任务闭环](docs/AGENT_LOOP.md)包含规则审计、人工确认、模拟执行和结果证据 |
 
-公开源码覆盖树莓派网关、ROS 2 适配和模拟执行。ESP32-S3 固件源码与实车自主导航验收仍待补充。[直连协议及硬件条件](docs/DIRECT_CONTROL.md)
+公开源码覆盖树莓派网关、ROS 2 适配和模拟执行。[实车发布版固件](../auditbot-release/firmware/esp32s3)有独立协议，接入本项目直连网关之前需核对固件接口。实车自主导航仍需验收。[直连协议及硬件条件](docs/DIRECT_CONTROL.md)
 
-## 功能模块
+## 设备联调平台功能
 
 | 模块 | 主要职责 |
 | --- | --- |
@@ -52,7 +52,7 @@ python run.py
 ## 代码结构
 
 ```text
-robot-agent-platform/
+auditbot-edge/
 ├─ backend/
 │  ├─ app.py                 HTTP、WebSocket 和页面入口
 │  ├─ agent_engine.py        云端规划与本地规则降级
@@ -88,25 +88,25 @@ robot-agent-platform/
 └─ tests/                    安全、任务、审计和前端契约测试
 ```
 
-## 本机启动
+## 设备联调平台本机启动
 
 ```powershell
-cd D:\go\robot-agent-platform
+# 在仓库的 auditbot-edge 目录运行
 python -m pip install -r requirements.txt
-python run.py
+python run.py --mode platform
 ```
 
 访问：<http://127.0.0.1:8000>
 
 ## 连接地址与端口
 
-平台只需要开放一个 TCP 端口，默认是 `8000`。HTTP 与 WebSocket 会根据路径复用这个端口：
+平台仅监听本机回环地址，默认端口为 `8000`。HTTP 与 WebSocket 会根据路径复用这个端口：
 
 | 链路 | 默认地址 | 用途 |
 | --- | --- | --- |
-| 浏览器页面与 REST API | `http://<平台IP>:8000` | 加载控制台、查询状态、提交 Agent 指令 |
-| 浏览器实时状态 | `ws://<平台IP>:8000/ws/platform` | 推送小车遥测、任务结果和系统事件 |
-| 树莓派 Gateway | `ws://<平台IP>:8000/ws/robot/<robot_id>` | 上传小车遥测并接收已通过平台安全检查的任务 |
+| 浏览器页面与 REST API | `http://127.0.0.1:8000` | 加载控制台、查询状态、提交 Agent 指令 |
+| 浏览器实时状态 | `ws://127.0.0.1:8000/ws/platform` | 推送小车遥测、任务结果和系统事件 |
+| 树莓派 Gateway | `ws://127.0.0.1:8000/ws/robot/<robot_id>` | 上传小车遥测并接收已通过平台安全检查的任务 |
 | 树莓派到 ESP32-S3 | `/dev/ttyUSB0` 或 `/dev/ttyACM0`，默认 `115200 baud` | USB 串口传输底盘状态与安全速度指令；这不是 TCP 端口 |
 
 “通信延迟”指标表示树莓派 Gateway 到平台 WebSocket 的应用层往返时间（RTT），不包含浏览器渲染耗时。实车应让树莓派主动连接平台，不需要从平台反向开放树莓派端口。
@@ -116,7 +116,7 @@ python run.py
 平台运行后，另开一个终端启动树莓派 Gateway 数字孪生：
 
 ```powershell
-cd D:\go\robot-agent-platform
+# 在仓库的 auditbot-edge 目录运行
 python -m edge_gateway --mode mock --server ws://127.0.0.1:8000 --robot-id auditbot-edge-mock
 ```
 
@@ -128,20 +128,9 @@ python -m edge_gateway --mode mock --server ws://127.0.0.1:8000 --robot-id audit
 
 平台会显示平台 Gate、树莓派 Gate、任务进度、地标、审计证据和结构化巡检报告。
 
-## 树莓派局域网启动
+## 远程访问
 
-默认只监听本机。需要让同一 WiFi 下的电脑或手机访问时，显式设置监听地址：
-
-```bash
-export ROBOT_AGENT_HOST=0.0.0.0
-export ROBOT_AGENT_PORT=8000
-export ROBOT_GATEWAY_TOKEN='replace-with-a-device-token'
-python run.py
-```
-
-然后访问 `http://<树莓派局域网IP>:8000`。
-
-当前版本面向本机或受信任局域网。接入公网前需要在反向代理层启用 HTTPS/WSS、用户身份认证和访问控制。
+设备联调平台固定监听本机，`ROBOT_AGENT_HOST` 只适用于工作台。请按[部署手册](docs/PLATFORM_DEPLOYMENT.md)建立 SSH 隧道后接入。设备令牌不提供控制台用户认证。
 
 ## 控制链路
 

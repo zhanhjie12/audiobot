@@ -1,4 +1,5 @@
 -r requirements.txt
 ultralytics==8.3.228
+transformers>=4.50,<5
 numpy==1.26.4
 vosk==0.3.45

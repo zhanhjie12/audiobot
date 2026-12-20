@@ -9,7 +9,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 FORBIDDEN_DIRS = {".venv", "__pycache__", ".pytest_cache", "build", "install", "log",
                   "runtime", "managed_components", "secrets", "backups", "verification"}
-FORBIDDEN_SUFFIXES = {".pyc", ".pyo", ".o", ".obj", ".a", ".so", ".bin", ".elf", ".log", ".pid", ".pt", ".key", ".pem"}
+FORBIDDEN_SUFFIXES = {".pyc", ".pyo", ".o", ".obj", ".a", ".so", ".bin", ".elf", ".log", ".pid",
+                      ".pt", ".safetensors", ".key", ".pem"}
 SECRETS = re.compile(rb"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|sk-[A-Za-z0-9_-]{24,}")
 
 
@@ -30,7 +31,7 @@ def main():
             errors.append(f"possible credential: {relative}")
         if path.suffix == ".py":
             try:
-                ast.parse(path.read_text(), filename=str(relative))
+                ast.parse(path.read_text(encoding="utf-8"), filename=str(relative))
             except SyntaxError as error:
                 errors.append(f"Python syntax: {relative}: {error.msg}")
         if path.suffix == ".sh":
@@ -41,7 +42,7 @@ def main():
     if manifest.exists():
         import hashlib
         saved = json.loads(manifest.read_text())
-        actual = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
+        actual = {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                   for p in files if p != manifest}
         if saved.get("sha256") != actual:
             errors.append("release manifest does not match the current source tree")

@@ -1,5 +1,26 @@
 # 模型资源
 
+## RT-DETRv2-S
+
+`app/brain/config_exhibit.yaml` 默认使用 [PekingU/rtdetr_v2_r18vd](https://huggingface.co/PekingU/rtdetr_v2_r18vd)。
+在仓库根目录下载固定版本的三个文件，并校验权重。
+
+```bash
+dest=models/rtdetr-v2-s
+source_url=https://huggingface.co/PekingU/rtdetr_v2_r18vd/resolve/5650961749fa93567c0d46fc7f43ea4f9e914107
+mkdir -p "$dest"
+for file in config.json preprocessor_config.json model.safetensors; do
+  curl --fail --location "$source_url/$file" -o "$dest/$file" || exit 1
+done
+printf '%s  %s\n' d18309d0d7ea57048138885c4c6ecfcb1e24506fc6153b94ad484f8ab62c7115 \
+  "$dest/model.safetensors" | sha256sum --check
+```
+
+启动流程从本地目录加载模型。使用已有 YOLO11n 权重时，将配置中的 `real.detector_backend`
+设为 `yolo`，并将 `real.detector_model` 设为 `../models/yolo11n.pt`。
+
+## YOLO11n 与离线语音
+
 发布包只保留下载来源和 SHA-256，不包含权重。文件名保持不变，以匹配实车配置和语音默认参数。
 
 | 文件 | 来源 | SHA-256 |

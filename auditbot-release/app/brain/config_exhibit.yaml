@@ -90,7 +90,8 @@ real:
   # 本字段直接定义camera_optical_frame：光轴朝前、图像右轴朝右、下轴朝下。
   camera_mount: {x: 0.125, y: 0.0, z: 0.105, roll: -1.5707963267948966, pitch: 0.0, yaw: -1.5707963267948966}
   camera_intrinsics: {fx: null, fy: null, cx: null, cy: null, width: 640, height: 480, distortion: null}
-  detector_model: ../models/yolo11n.pt  # 官方COCO权重；静止识别与整条实车任务分别验收。
+  detector_backend: rtdetrv2
+  detector_model: ../models/rtdetr-v2-s  # RT-DETRv2-S / R18；安装步骤见 models/README.md。
   class_names: {"41": cup, cup: cup}  # 当前展位只验收杯子。
 
 # 脑干（固件契约，与综 I《接口契约表》一致）

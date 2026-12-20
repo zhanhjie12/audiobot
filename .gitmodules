@@ -1,0 +1,3 @@
+[submodule "embodied-sim-lite"]
+	path = embodied-sim-lite
+	url = https://gitee.com/yfeng620/embodied-sim-lite.git

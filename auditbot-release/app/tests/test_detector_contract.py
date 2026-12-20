@@ -9,27 +9,23 @@ from sensor_msgs.msg import CompressedImage
 from sensors.detector_node import Detector
 
 
-@pytest.mark.parametrize("threshold", [.6, .45])
-def test_detector_preserves_input_stamp_and_outputs_vision_msgs(threshold):
+@pytest.mark.parametrize("label", ["41", "cup"])
+def test_detector_preserves_input_stamp_and_outputs_vision_msgs(label):
     detector=object.__new__(Detector)
     stamp=int(time.time())
     msg=CompressedImage();msg.header.stamp.sec=stamp;msg.header.frame_id='camera_optical_frame'
     _,jpg=cv2.imencode('.jpg',np.zeros((480,640,3),dtype=np.uint8));msg.data=jpg.tobytes()
     outputs=[]
-    detector.latest=msg;detector.last_stamp=None;detector.conf=threshold
+    detector.latest=msg;detector.last_stamp=None
     detector.pub=SimpleNamespace(publish=outputs.append)
     detector.get_clock=lambda:SimpleNamespace(now=lambda:SimpleNamespace(nanoseconds=stamp*10**9))
-    box=SimpleNamespace(xyxy=[[10,20,110,220]],cls=[39],conf=[.9])
-    def predict(*args, **kwargs):
-        assert kwargs['conf'] == threshold
-        return [SimpleNamespace(boxes=[box])]
-    detector.model=SimpleNamespace(predict=predict)
+    detector.predict=lambda frame: [((10,20,110,220), label, .9)]
     detector.detect()
     assert len(outputs)==1
     assert outputs[0].header==msg.header
     det=outputs[0].detections[0]
     assert det.bbox.center.position.x==60 and det.bbox.center.position.y==120
-    assert det.results[0].hypothesis.class_id=='39'
+    assert det.results[0].hypothesis.class_id==label
     assert det.results[0].hypothesis.score==.9
     detector.detect();assert len(outputs)==1  # repeated old frame not republished
 

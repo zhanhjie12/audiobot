@@ -74,7 +74,8 @@ real:
   # 本字段直接定义camera_optical_frame：光轴朝前、图像右轴朝右、下轴朝下。
   camera_mount: {x: 0.125, y: 0.0, z: 0.105, roll: -1.5707963267948966, pitch: 0.0, yaw: -1.5707963267948966}
   camera_intrinsics: {fx: null, fy: null, cx: null, cy: null, width: 640, height: 480, distortion: null}
-  detector_model: null          # 可选本地YOLO/ONNX权重，未提供时不生成检测结果
+  detector_backend: yolo        # 可选 yolo 或 rtdetrv2；旧配置默认 yolo
+  detector_model: null          # 本地 YOLO 权重文件或 RT-DETRv2 模型目录
   class_names: {"39": bottle, "41": cup, cup: cup, bottle: bottle, box: box}
 
 # 脑干（固件契约，与综 I《接口契约表》一致）

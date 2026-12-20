@@ -16,17 +16,18 @@ ESP32-S3：电机 PID、编码器、物理急停、500 ms 看门狗
 
 ## 1. 先在电脑上验证完整链路
 
-终端一：
+在仓库的 `auditbot-edge` 目录打开两个终端，使用同一虚拟环境。云主机部署见[设备联调平台说明](PLATFORM_DEPLOYMENT.md)。
+
+在第一个终端启动设备平台。
 
 ```powershell
-cd D:\go\robot-agent-platform
-python run.py
+python -m pip install -r requirements.txt
+python run.py --mode platform
 ```
 
-终端二：
+在第二个终端启动模拟网关。
 
 ```powershell
-cd D:\go\robot-agent-platform
 python -m edge_gateway --mode mock --server ws://127.0.0.1:8000 --robot-id auditbot-edge-mock
 ```
 
@@ -40,7 +41,7 @@ python -m edge_gateway --mode mock --server ws://127.0.0.1:8000 --robot-id audit
 
 ## 2. 树莓派环境
 
-目标系统为 Ubuntu 24.04、ROS 2 Jazzy。安装项目的边缘 Python 依赖：
+目标系统为 Ubuntu 24.04、ROS 2 Jazzy。树莓派端的现有服务模板约定将仓库内的 `auditbot-edge` 目录部署到 `/opt/auditbot/robot-agent-platform`。在树莓派的 Python 环境安装边缘依赖。
 
 ```bash
 cd /opt/auditbot/robot-agent-platform
@@ -62,7 +63,7 @@ ROS 侧还需要以下发行版软件包或等效工作区：
 ```bash
 sudo mkdir -p /etc/auditbot
 sudo cp edge_gateway/config.example.yaml /etc/auditbot/edge.yaml
-sudo cp deploy/edge.env.example /etc/auditbot/edge.env
+sudo install -m 0600 deploy/edge.env.example /etc/auditbot/edge.env
 ```
 
 必须按真实场地修改：
@@ -75,7 +76,7 @@ sudo cp deploy/edge.env.example /etc/auditbot/edge.env
 - 最大线速度和角速度
 - 平台地址、机器人 ID 和设备令牌
 
-平台与树莓派必须使用相同 `ROBOT_GATEWAY_TOKEN`。
+平台与树莓派必须使用相同 `ROBOT_GATEWAY_TOKEN`。本机联调使用 `ws://127.0.0.1:8000`。平台在其他主机时，先按[部署手册](PLATFORM_DEPLOYMENT.md)从树莓派建立 SSH 隧道，再将 `AUDITBOT_SERVER_URL` 指向 `ws://127.0.0.1:18000`。
 
 ## 4. ESP32-S3 串口契约
 

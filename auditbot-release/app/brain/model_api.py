@@ -21,6 +21,14 @@ def read_key_file(filename: str) -> str:
     path = Path(filename).expanduser()
     if not path.is_absolute():
         path = ROOT / path
+    if not hasattr(os, "O_NOFOLLOW") or not hasattr(os, "getuid"):
+        # An absent optional file is valid offline. Never open a file if we
+        # cannot enforce the POSIX owner and symlink checks below.
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            return ""
+        raise ValueError("当前系统不支持安全读取密钥文件，请使用环境变量")
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     except FileNotFoundError:

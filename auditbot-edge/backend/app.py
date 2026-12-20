@@ -5,7 +5,9 @@
 可以避免把模型输出或 Web 请求直接变成底盘动作。
 """
 
-from __future import asyncio
+from __future__ import annotations
+
+import asyncio
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -374,9 +376,19 @@ async def configure_llm(payload: LLMConfigRequest) -> dict[str, Any]:
         raise HTTPException(400, str(exc)) from exc
 
 
+def same_origin(websocket: WebSocket) -> bool:
+    # Browsers send Origin. Native gateways normally omit it.
+    origin = websocket.headers.get("origin")
+    scheme = "https" if websocket.url.scheme == "wss" else "http"
+    return origin is None or origin == f"{scheme}://{websocket.headers.get('host')}"
+
+
 @app.websocket("/ws/platform")
 async def platform_socket(websocket: WebSocket) -> None:
     """浏览器只读实时通道：连接后先发全量快照，随后由广播循环持续刷新。"""
+    if not same_origin(websocket):
+        await websocket.close(code=4403)
+        return
     await websocket.accept()
     platform_clients.add(websocket)
     try:
@@ -407,6 +419,9 @@ async def robot_gateway_socket(websocket: WebSocket, robot_id: str) -> None:
     平台通过同一连接发送带 ``command_id`` 的命令。每个上行消息的 ``seq`` 都会原样
     放入 ``message_ack``，供 Gateway 测量应用层往返延迟。
     """
+    if not same_origin(websocket):
+        await websocket.close(code=4403)
+        return
     expected_token = os.getenv("ROBOT_GATEWAY_TOKEN", "")
     # 部署时可通过环境变量启用共享令牌；鉴权失败前不接受 WebSocket 会话。
     if expected_token and websocket.query_params.get("token") != expected_token:

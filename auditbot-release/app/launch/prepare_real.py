@@ -2,7 +2,6 @@
 import argparse
 import math
 import time
-import importlib.util
 from pathlib import Path
 import yaml
 
@@ -38,10 +37,18 @@ def physical_errors(cfg, map_path):
         d = k.get("distortion")
         if not isinstance(d, list) or len(d) not in (4, 5, 8, 12, 14) or not all(isinstance(v, (int, float)) and math.isfinite(v) for v in d):
             errors.append("必须填写实测相机畸变系数；无畸变也需明确给出零系数")
-    if real.get("detector_model") and not Path(real["detector_model"]).is_file():
-        errors.append("detector_model本地权重不存在")
-    if real.get("detector_model") and importlib.util.find_spec("ultralytics") is None:
-        errors.append("所选YOLO检测器需要在项目环境安装ultralytics")
+    if real.get("detector_model"):
+        from sensors.detection_models import missing_dependencies, validate_model_path
+
+        backend = real.get("detector_backend", "yolo")
+        try:
+            validate_model_path(backend, real["detector_model"])
+        except (TypeError, ValueError) as error:
+            errors.append(str(error))
+        else:
+            missing = missing_dependencies(backend)
+            if missing:
+                errors.append(f"检测器 {backend} 缺少依赖：{', '.join(missing)}")
     if not map_path or not Path(map_path).is_file():
         errors.append("必须提供已核对的地图yaml：--map PATH")
     else:
