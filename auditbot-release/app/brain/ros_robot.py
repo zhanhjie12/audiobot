@@ -19,11 +19,12 @@ from rclpy.action import ActionClient
 from rclpy.node import Node
 from rclpy.executors import ExternalShutdownException
 from rclpy.qos import qos_profile_sensor_data
-from sensor_msgs.msg import CompressedImage, LaserScan
+from sensor_msgs.msg import BatteryState, CompressedImage, LaserScan
 from std_msgs.msg import Bool, Empty, String, UInt8
 from tf2_ros import Buffer, TransformListener
 from brain.geometry import rotate_vector, scan_range, scan_match
 from brain.navigation_budget import navigation_budget
+from brain.replanner import nav_failure_code, usable_charge
 from brain.model_api import model_settings
 from safety.safety_gate_node import yaw as yaw_from_quat
 from safety.diagnostics import localization_issue, tf_issue, stream_issue, reason_issue, issue, describe
@@ -83,6 +84,8 @@ class RosRobot(Node):
         Path(snapshot_dir).mkdir(parents=True, exist_ok=True)
         self._pose, self._odom, self._scan, self._jpeg = None, None, None, None
         self._dets, self._motor, self._safety = [], {}, {}
+        self._battery = None
+        self.navigation_failure_code = None
         self._received, self._stamps = {}, {}
         self._images, self._scans = deque(maxlen=30), deque(maxlen=30)
         self._det_image, self._det_stamp, self._captures = None, None, {}
@@ -113,6 +116,8 @@ class RosRobot(Node):
         self.nav = ActionClient(self, NavigateToPose, "navigate_to_pose")
         self.create_subscription(PoseWithCovarianceStamped, "/amcl_pose", self._on_localization, 10)
         self.create_subscription(Odometry, "/odom", self._on_odom, qos_profile_sensor_data)
+        self.create_subscription(BatteryState, "/battery_state",
+                                 lambda m: self._store("battery", m), qos_profile_sensor_data)
         self.create_subscription(LaserScan, "/scan", lambda m: self._store("scan", m), qos_profile_sensor_data)
         self.create_subscription(CompressedImage, "/image_raw/compressed", lambda m: self._store("image", m), qos_profile_sensor_data)
         self.create_subscription(String, "/motor_status", lambda m: self._on_state("motor", m), qos_profile_sensor_data)
@@ -347,6 +352,22 @@ class RosRobot(Node):
     def _alive(self):
         return not self._cancelled.is_set() and not self.estopped() and not self.feedback_reason()
 
+    def replan_state(self):
+        """Require fresh measured SoC and the existing independent MCU safety checks."""
+        state = {"ready": False, "battery_pct": None}
+        if not self.navigation_clear() or not self._alive():
+            return dict(state, reason="未确认导航结束或控制、定位、安全反馈失效")
+        motor = self._motor
+        if (motor.get("battery_low") is not False or motor.get("battery_error") != 0
+                or motor.get("battery_alarm_ready") is not True):
+            return dict(state, reason="底盘电池告警或测量不可用")
+        battery = self._battery
+        if battery is not None and battery.present and self._fresh("battery", 2.0):
+            state["battery_pct"] = 100 * battery.percentage
+        if not usable_charge(state["battery_pct"]):
+            return dict(state, reason="电量低于 15% 或 /battery_state 读数不可用")
+        return dict(state, ready=True)
+
     def _await(self, future, seconds, label="动作"):
         deadline = time.monotonic() + seconds
         while not future.done():
@@ -391,8 +412,10 @@ class RosRobot(Node):
 
     def go_to(self, x, y):
         from brain.gate import check_plan
+        self.navigation_failure_code = None
         if not check_plan([{"skill": "go_to", "params": {"x": x, "y": y}}], self.cfg).passed:
             return self._fail("navigation target rejected")
+        self.last_failure_reason = ""
         succeeded = False
         with self._goal_lock:
             self._nav_generation += 1
@@ -462,6 +485,13 @@ class RosRobot(Node):
             result = self._await(result_future, budget, "导航执行")
             self.zero()
             if result.status != GoalStatus.STATUS_SUCCEEDED:
+                code = nav_failure_code(result.status, GoalStatus.STATUS_ABORTED,
+                                        getattr(getattr(result, "result", None), "error_code", None))
+                if code and self.navigation_clear() and self._alive() and self.confirm_stopped():
+                    if self.replan_state()["ready"]:
+                        self.last_failure_reason = navigation_failure_reason(result)
+                        self.navigation_failure_code = code
+                        return False
                 raise FeedbackUnavailable(navigation_failure_reason(result))
             if not self.confirm_stopped():
                 raise FeedbackUnavailable("Nav2已到达，但停车速度反馈未确认")
@@ -476,7 +506,7 @@ class RosRobot(Node):
                 handle = self._goal
                 if succeeded:
                     self._goal = None
-            if not succeeded and handle is not None:
+            if not succeeded and handle is not None and not self.navigation_failure_code:
                 cancel = handle.cancel_goal_async()
                 deadline = time.monotonic() + self.real.get("cancel_timeout_s", 2)
                 while not cancel.done() and time.monotonic() < deadline:
@@ -599,7 +629,7 @@ class RosRobot(Node):
         try:
             direction = search_rotation_sign(self.cfg)
             direction_name = "顺时针" if direction < 0 else "逆时针"
-            if target != "cup" or not self.navigation_clear() or not self._alive():
+            if target not in ("cup", "red_cup") or not self.navigation_clear() or not self._alive():
                 raise FeedbackUnavailable("invalid search target or robot not ready")
             if not path_inside(self.cfg, self.pose(), angle=direction * 2 * math.pi):
                 raise FeedbackUnavailable("search rotation footprint crosses fence")
@@ -702,6 +732,21 @@ class RosRobot(Node):
             if not found:
                 return {"status": "not_found", "turned_deg": math.degrees(turned),
                         "direction": "clockwise" if direction < 0 else "counterclockwise"}
+            return self._photo_after_stop(target, start, turned, direction_name, found["stamp"])
+        except Exception as error:
+            self._fail(error)
+            return {"status": "failed", "reason": str(error), "search": diagnostics}
+        finally:
+            self.zero()
+
+    def recheck_photo(self, target):
+        if not self.replan_state()["ready"] or not self.confirm_stopped():
+            raise FeedbackUnavailable("重新拍照前安全反馈失效")
+        pos = self._odom.pose.pose.position
+        return self._photo_after_stop(target, (pos.x, pos.y), 0., "stationary", None)
+
+    def _photo_after_stop(self, target, start, turned, direction_name, trigger_stamp):
+        try:
             stopped_at = self.get_clock().now().nanoseconds / 1e9
             photo_deadline = time.monotonic() + min(5, self.real.get("search_photo_timeout_s", 3))
             while time.monotonic() < photo_deadline:
@@ -710,7 +755,10 @@ class RosRobot(Node):
                 self.zero()
                 observation = self._visual_observation(target, stopped_at)
                 if observation:
-                    p = odom_pose()
+                    position = self._odom.pose.pose.position
+                    p = position.x, position.y
+                    if not all(math.isfinite(a) for a in (*p, *start)):
+                        raise FeedbackUnavailable("invalid photo odometry")
                     velocity = self._odom.twist.twist
                     if (not all(math.isfinite(v) for v in (velocity.linear.x, velocity.linear.y, velocity.angular.z)) or
                         math.hypot(p[0]-start[0], p[1]-start[1]) > .03 or
@@ -718,14 +766,16 @@ class RosRobot(Node):
                         raise FeedbackUnavailable("robot moved before photo")
                     photo = self._save_visual_snapshot(target, observation)
                     return {"status": "found", "snap": photo, "detection": observation["detection"],
-                            "source_stamp": observation["stamp"], "trigger_stamp": found["stamp"],
+                            "source_stamp": observation["stamp"], "trigger_stamp": trigger_stamp,
                             "turned_deg": math.degrees(turned),
                             "direction": "clockwise" if direction < 0 else "counterclockwise"}
                 time.sleep(.05)
-            raise FeedbackUnavailable("停车后未在新画面中确认杯子，未保存杯子照片")
-        except Exception as error:
-            self._fail(error)
-            return {"status": "failed", "reason": str(error), "search": diagnostics}
+            reason = "停车后未在新画面中确认杯子，未保存杯子照片"
+            if (self._visual_sample() is not None and self.latest_jpeg()
+                    and getattr(self, "_battery", None) is not None
+                    and self.replan_state()["ready"] and self.confirm_stopped()):
+                return {"status": "unconfirmed", "reason": reason}
+            raise FeedbackUnavailable(reason)
         finally:
             self.zero()
 
@@ -744,7 +794,9 @@ class RosRobot(Node):
         sample = self._visual_sample()
         if sample is None or sample[0] <= not_before:
             return None
-        matches = [d for d in sample[3] if d["cls"] == target and d["conf"] >= self.cfg["brain"]["detector_min_conf"]]
+        matches = [d for d in sample[3] if d["cls"] == "cup"
+                   and (target == "cup" or (target == "red_cup" and d.get("color") == "red"))
+                   and d["conf"] >= self.cfg["brain"]["detector_min_conf"]]
         if not matches:
             return None
         return {"stamp": sample[0], "jpg": sample[2], "detection": dict(max(matches, key=lambda d: d["conf"]))}
@@ -788,7 +840,17 @@ class RosRobot(Node):
                 not 0 <= conf <= 1 or w <= 0 or h <= 0 or
                 cx-w/2 < 0 or cy-h/2 < 0 or cx+w/2 > width or cy+h/2 > height):
                 continue
-            detections.append({"cls": cls, "conf": conf, "bbox": {"cx": cx, "cy": cy, "w": w, "h": h}})
+            item = {"cls": cls, "conf": conf, "bbox": {"cx": cx, "cy": cy, "w": w, "h": h}}
+            if cls == "cup":
+                # Use the central crop in the same frame, separately on trigger and confirmation.
+                crop = frame[int(cy-h*.3):int(cy+h*.3), int(cx-w*.3):int(cx+w*.3)]
+                if min(crop.shape[:2]) >= 8:
+                    hue, sat, val = cv2.split(cv2.cvtColor(crop, cv2.COLOR_BGR2HSV))
+                    red = ((hue <= 10) | (hue >= 170)) & (sat >= 90) & (val >= 60)
+                    item["red_fraction"] = float(red.mean())
+                    if item["red_fraction"] >= .35:
+                        item["color"] = "red"
+            detections.append(item)
         self._visual_frame = (stamp, time.monotonic(), image[1], tuple(detections))
 
     def _range_at(self, bearing):
@@ -867,6 +929,18 @@ class RosRobot(Node):
 
     def latest_jpeg(self):
         return self._jpeg if self._fresh("image", self.real.get("image_timeout_s", 1)) else None
+
+    def wait_for_new_frame(self):
+        """Do not count an old image as a second observation."""
+        start = self.get_clock().now().nanoseconds / 1e9
+        deadline = time.monotonic() + self.real.get("detection_timeout_s", 1) + 1
+        while time.monotonic() < deadline and self._alive():
+            self.zero()
+            stamp = self._det_stamp if self.detections() else self._stamps.get("image")
+            if stamp is not None and stamp > start and self.latest_jpeg():
+                return
+            time.sleep(.05)
+        raise FeedbackUnavailable("复拍未收到新帧，停止任务")
 
     def capture(self, name):
         detections = self.detections()

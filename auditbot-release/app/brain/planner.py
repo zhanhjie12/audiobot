@@ -16,7 +16,9 @@ import re
 import time
 from typing import Any
 from brain.model_api import model_settings
-from brain.basic_commands import parse_basic_instruction
+from brain.basic_commands import NUMBER, number_value, parse_basic_instruction
+from brain.gate import check_plan
+from brain.replanner import arena_search
 
 SKILL_DOC = """可用技能（只能用这些，参数名必须一致）：
 - go_to(x: float, y: float)              到配置中的 map 坐标点，必须在围栏内，不得猜测点位
@@ -49,6 +51,16 @@ class Planner:
         self.last_source = "none"
         self.last_latency = 0.0
         self.zone_centers = {z: (v["x"] + v["w"] / 2, v["y"] + v["h"] / 2) for z, v in cfg["arena"]["zones"].items()}
+
+    def _coordinate_rejection(self, instruction):
+        # Keep an explicit out-of-bounds destination from becoming a generic
+        # scan/photo task during parsing, cache lookup or model fallback.
+        for match in re.finditer(rf"[（(]\s*({NUMBER})\s*[,，]\s*({NUMBER})\s*[）)]", instruction):
+            x, y = number_value(match[1]), number_value(match[2])
+            gate = check_plan([{"skill": "go_to", "params": {"x": x, "y": y}}], self.cfg)
+            if not gate.passed:
+                return f"明确坐标 ({x}, {y}) 被拒绝：{gate.summary()}"
+        return ""
 
     # ---------- 对外 ----------
     def _focus_reason(self, instruction):
@@ -92,6 +104,16 @@ class Planner:
     def plan(self, instruction: str, allow_online: bool = True) -> tuple[list[dict[str, Any]], str]:
         """返回 (plan, reason)。self.last_source ∈ {basic, llm, cache, offline}。"""
         t0 = time.time()
+        blocked = self._coordinate_rejection(instruction)
+        if blocked:
+            self.last_source = "offline"
+            self.last_latency = time.time() - t0
+            return [], blocked
+        search = arena_search(instruction, self.cfg)
+        if search is not None:
+            self.last_source = "offline"
+            self.last_latency = time.time() - t0
+            return search[1], search[2]
         if self.cfg["arena"].get("control_mode") == "free_navigation":
             from brain.arena_commands import parse_arena_instruction
             result = parse_arena_instruction(instruction, self.cfg)
@@ -191,6 +213,12 @@ class Planner:
     # ---------- 离线规则规划器 ----------
     def offline(self, instruction: str) -> tuple[list[dict[str, Any]], str]:
         """覆盖展位常用句式；越界/未知请求照样生成（让守门去拦，留痕是展示点）。"""
+        blocked = self._coordinate_rejection(instruction)
+        if blocked:
+            return [], blocked
+        search = arena_search(instruction, self.cfg)
+        if search is not None:
+            return search[1], search[2]
         if self.cfg["arena"].get("control_mode") == "free_navigation":
             from brain.arena_commands import parse_arena_instruction
             return parse_arena_instruction(instruction, self.cfg)

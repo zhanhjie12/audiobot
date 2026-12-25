@@ -17,7 +17,7 @@ arena:
 
 # 场地真值表：裁判持有，用于赛后接地核对。真车场地铺好后以实测坐标覆盖。
 truth:
-  - {id: cup_1,    label: 杯子, cls: cup,    x: 1.30, y: 3.25, zone: A}
+  - {id: cup_1,    label: 杯子, cls: cup, color: red, x: 1.30, y: 3.25, zone: A}
   - {id: bottle_1, label: 瓶子, cls: bottle, x: 3.10, y: 3.30, zone: B}
   - {id: box_1,    label: 纸箱, cls: box,    x: 3.05, y: 0.75, zone: C}
 

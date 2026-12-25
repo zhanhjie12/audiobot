@@ -359,6 +359,7 @@ body.video #timelinePanel .panel-resize::after{border-left:2px solid currentColo
         <button type="button" data-text="导航到(0.8,0.8)" title="可编辑地图坐标，单位米">坐标导航</button>
         <button type="button" data-text="返回起点" title="导航返回S点">返回S点</button>
         <button type="button" data-task="cup" data-text="找杯子" data-scan-text="到A区中心，巡视后找到杯子，停车拍照" title="从当前位置旋转搜索杯子，发现后停车拍照">原地找杯子</button>
+        <button type="button" hidden id="areaSearch" data-text="全场找红色水杯，拍照" title="依次访问已登记的搜索区，最多重规划两次">全场找红杯</button>
         <button type="button" data-text="前进10厘米" title="填入相对前进任务">前进10cm</button>
         <button type="button" data-text="左转30度" title="填入相对左转任务">左转30°</button>
         <button type="button" data-text="右转30度" title="填入相对右转任务">右转30°</button>
@@ -374,6 +375,11 @@ body.video #timelinePanel .panel-resize::after{border-left:2px solid currentColo
       </div>
       <div class="voice-status" id="voiceReply" hidden></div>
       <div class="mission-summary"><strong>执行反馈</strong><div id="missionResult" role="status" aria-live="polite">等待运行任务</div></div>
+      <details id="replanInfo" hidden style="font-size:var(--fs-meta);overflow:auto;max-height:12em">
+        <summary id="replanSummary" aria-live="polite"></summary>
+        <div id="replanReason"></div>
+        <pre class="plan" id="replanDiff"></pre>
+      </details>
     </div>
 
     <div class="panel" id="planPanel">
@@ -710,8 +716,25 @@ function showTaskPhoto(show){
 }
 $('showPhoto').onclick=()=>showTaskPhoto($('capturePreview').hidden);
 if(!LIVE){$('modelProvider').textContent='未接入后端';$('modelEndpoint').textContent='本地教学动画';$('modelAccess').textContent='不调用在线API';}
+let photoOnlyNext=false;
 function renderChainEvent(ev){
+  if (ev.kind === '重规划' && ev.data) {
+    const d=ev.data, panel=$('replanInfo');
+    photoOnlyNext=d.passed && d.failure.code==='PHOTO_UNCONFIRMED';
+    panel.hidden=false;
+    panel.style.color=d.passed?'var(--mid)':'var(--fail)';
+    $('replanSummary').textContent='重规划 '+d.attempt+'/'+d.max_attempts+' · '+(d.passed?'复审通过':'已拦截');
+    $('replanReason').textContent=[d.failure.reason, d.blocked || d.action,
+      d.stop_confirmed?'已确认停车':'停车未确认', '已搜索 '+(d.searched.join('、')||'无')].join(' · ');
+    const format=plan=>plan.map(s=>s.skill+' '+JSON.stringify(s.params||{})).join('\n');
+    $('replanDiff').textContent='原剩余步骤\n'+format(d.old_plan)+'\n候选步骤\n'+format(d.new_plan);
+    $('missionResult').textContent=ev.msg;
+    $('missionResult').dataset.status=ev.status;
+  }
   if (ev.kind === '指令') {
+    photoOnlyNext=false;
+    $('replanInfo').hidden=true;
+    $('replanInfo').open=false;
     $('activePrompt').textContent = ev.data?.instruction ?? ev.msg; $('cupPhotoLink').hidden=true;
     planningModel=true;$('planSource').dataset.source='none';$('planSource').textContent='计划来源 · 正在生成';
     showTaskPhoto(false);$('capturePreview').removeAttribute('src');$('showPhoto').hidden=true;$('photoCaption').hidden=true;
@@ -880,8 +903,9 @@ function renderPlan(plan, cur){
   if (!plan || !plan.length){ $('planBox').textContent = '— 等待指令 —';$('planSteps').innerHTML='<li>等待生成技能计划</li>'; return; }
   $('planSteps').innerHTML=plan.map((step,i)=>{
     const p=step.params||{};
-    const labels={go_to:['导航到任务点',`map (${p.x}, ${p.y})`],scan_capture:['旋转找杯子并拍照',`${searchDirection==='clockwise'?'顺时针':'逆时针'}最多一圈 · 发现即停 · 停稳后保存`],rotate_scan:['旋转扫描','建立已检测目标地标'],capture_report:['拍照并生成描述','图像模型结果需检测复核'],approach:['接近已发现物体',`${p.object} · ${p.dist}米`],go_home:['返回起点','导航与定位检查'],move_forward:['相对前进',`${p.distance}米`],turn:['原地转向',`${p.angle_deg}°`],stop:['停止','停车并锁存']};
-    const label=labels[step.skill]||[step.skill,''];
+    const labels={go_to:['导航到任务点',`map (${p.x}, ${p.y})`],scan_capture:[p.object==='red_cup'?'搜索红色水杯并拍照':'旋转找杯子并拍照',`${searchDirection==='clockwise'?'顺时针':'逆时针'}最多一圈 · 发现即停 · 停稳后保存`],rotate_scan:['旋转扫描','建立已检测目标地标'],capture_report:['拍照并生成描述','图像模型结果需检测复核'],approach:['接近已发现物体',`${p.object} · ${p.dist}米`],go_home:['返回起点','导航与定位检查'],move_forward:['相对前进',`${p.distance}米`],turn:['原地转向',`${p.angle_deg}°`],stop:['停止','停车并锁存']};
+    const label=step.skill==='scan_capture' && photoOnlyNext && i===0 ?
+      ['原地复核照片','不再旋转 · 只接受停稳后的新帧'] : (labels[step.skill]||[step.skill,'']);
     return `<li class="${i===cur?'current':''}"><b>${i===cur?'▶ ':''}${i+1}. ${escapeHtml(label[0])}</b><small>${escapeHtml(label[1])}</small></li>`;
   }).join('');
   $('planBox').innerHTML = plan.map((s,i)=>{ const line = escapeHtml(JSON.stringify(s));
@@ -1007,6 +1031,8 @@ function applyArena(d){
   document.querySelectorAll('.chips button').forEach(button=>{
     button.hidden=focus?button.dataset.task!==focus.object:!!button.dataset.zone&&!Object.hasOwn(d.zones,button.dataset.zone);
   });
+  $('areaSearch').hidden=!!focus || ZONES.length<2;
+  if (Object.hasOwn(d.zones,'B')) $('areaSearch').dataset.text='从B区开始全场找红色水杯，拍照';
   $('zoneLegend').textContent=Object.keys(d.zones).map(z=>z+'区').join(' / ');
   const zoneA=d.zones.A;
   $('mapAxesNote').textContent=zoneA?`+X →（初始车头），+Y ↑（车头左侧）；A中心 (${(zoneA.x+zoneA.w/2).toFixed(2)}, ${(zoneA.y+zoneA.h/2).toFixed(2)}) m`:'地图：+X →，+Y ↑；单位米';

@@ -17,6 +17,7 @@ from typing import Any, Callable, Protocol
 from .chain import EvidenceChain
 from .gate import check_plan
 from .planner import Planner
+from .replanner import MAX_REPLANS, Recovery, arena_search, usable_charge
 from .basic_commands import is_stop_instruction
 from .relative_motion import forward_progress, path_inside, search_rotation_sign
 
@@ -33,6 +34,7 @@ class RobotAPI(Protocol):
     def vlm_report(self, snap: str, question: str) -> dict[str, Any]: ...  # {"objects":[{name,color,position,confidence}], "uncertain":[]}
     def stop(self) -> None: ...
     def estopped(self) -> bool: ...
+    def replan_state(self) -> dict[str, Any]: ...
 
 
 class Mission:
@@ -47,6 +49,7 @@ class Mission:
         self._run_lock = threading.Lock()
         self._control_lock = threading.RLock()
         self._stop_event = threading.Event()
+        self.operator_ready = None
 
     # ---------- 工具 ----------
     def ev(self, layer: str, kind: str, msg: str, status: str = "info", snap: str | None = None, data: dict | None = None):
@@ -70,7 +73,7 @@ class Mission:
         return event
 
     def _abort(self, why: str):
-        reason=getattr(self,"_skill_failure_reason","") or getattr(self.robot,"last_failure_reason","") or why
+        reason = getattr(self, "_skill_failure_reason", "") or why
         if hasattr(self.robot,"note_stop_reason"):
             try:
                 self.robot.note_stop_reason(reason)
@@ -90,8 +93,12 @@ class Mission:
         except Exception:
             confirmed = False
         status=self.robot.stop_status() if hasattr(self.robot,"stop_status") else {}
+        rec = getattr(self, "recovery", Recovery())
         self.ev("safe", "安全门", f"任务中止，已请求取消/锁存停车（{reason}）；停车反馈={confirmed}", "fail",
-                data={"stop_status":status,"confirmed":bool(confirmed)})
+                data={"stop_status": status, "confirmed": bool(confirmed), "replans": rec.attempts,
+                      "completed": rec.completed, "failures": rec.failures, "searched": rec.searched})
+        self.ui("ground", {"rows": [{"a": "任务中止", "b": str(reason), "c": "未完成", "cls": "bad"}],
+                           "pending": False})
         self.ui("plan", {"plan": self.plan, "cur": -1})
 
     # ---------- 主流程 ----------
@@ -136,6 +143,10 @@ class Mission:
 
     def _run(self, instruction, allow_online):
         self.landmarks = {}
+        self._skill_failure_reason = ""
+        self.recovery = Recovery()
+        self._photo_only = False
+        self._recapturing = False
         self.plan: list[dict[str, Any]] = []
         self.ui("ground", {"rows": [], "pending": True})
         self.ev("brain", "指令", f"“{instruction}”", "info", data={"instruction": instruction})
@@ -147,6 +158,9 @@ class Mission:
             self._abort("规划期间收到停止请求，拒绝执行迟到计划")
             return False
         self.plan = plan
+        search = arena_search(instruction, self.cfg)
+        if search and search[1] == plan:
+            self.recovery.zones = search[0]
         src = {"basic":"基础动作解析", "llm": "在线 LLM", "cache": "计划缓存", "offline": "离线规划器"}[self.planner.last_source]
         self.ui("health", {"brain": f"就绪 · {src} · {self.planner.last_latency:.2f}s"})
         self.ev("brain", "大脑", f"生成计划：{len(plan) if isinstance(plan, list) else 0} 步（来源 {src}；reason: {reason}）", "info", data={"plan": plan, "source": self.planner.last_source})
@@ -156,9 +170,10 @@ class Mission:
         gate = check_plan(plan, self.cfg, list(self.landmarks))
         self.ui("gate", {"checks": gate.checks, "passed": gate.passed})
         if not gate.passed:
-            self.ev("brain", "守门层", f"计划被拦截：{gate.summary()}", "fail", data={"checks": gate.checks})
+            message = reason if not plan and reason else gate.summary()
+            self.ev("brain", "守门层", f"计划被拦截：{message}", "fail", data={"checks": gate.checks})
             self.ev("safe", "安全门", "未下发任何运动指令；小车保持静止", "ok")
-            self.ui("ground", {"rows": [{"a": "（计划被守门拦截）", "b": "未执行", "c": "⛔ 拦截留痕", "cls": "bad"}], "pending": False})
+            self.ui("ground", {"rows": [{"a": "计划被拦截", "b": message, "c": "未执行", "cls": "bad"}], "pending": False})
             return False
         self.ev("brain", "守门层", "计划通过全部确定性校验（白名单/范围/围栏/地标/步数）", "ok", data={"checks": gate.checks})
         self.planner.remember(instruction, plan, reason)
@@ -172,33 +187,117 @@ class Mission:
 
         # 3. 逐步执行
         report: list[dict[str, Any]] = []
-        for i, step in enumerate(plan):
+        i = 0
+        while i < len(self.plan):
+            step = self.plan[i]
             if self.robot.estopped() or self._stop_event.is_set():
                 self._abort("急停"); return False
-            self.ui("plan", {"plan": plan, "cur": i})
+            self.ui("plan", {"plan": self.plan, "cur": i})
             self._skill_failure_reason = ""
+            self._failure_code = None
+            if self.recovery.attempts or self.recovery.zones:
+                self._require_ready()
             ok = getattr(self, f"_skill_{step['skill']}")(step.get("params", {}), report)
             if step["skill"]=="stop" and ok:
                 break
-            if not ok or self.robot.estopped():
+            if self.robot.estopped() or self._stop_event.is_set():
                 self._abort(self._skill_failure_reason or "后置条件失败或急停"); return False
+            if not ok:
+                if self._recover(i):
+                    i = 0
+                    continue
+                self._abort(self._skill_failure_reason or "步骤失败，停止任务")
+                return False
+            self.recovery.completed.append(step)
+            self._photo_only = False
+            self._recapturing = False
+            i += 1
 
         # 4. 汇报与接地核对（裁判视角）
         rows = self._ground_check(report)
         self.ui("ground", {"rows": rows, "pending": False})
-        n_block = sum(1 for r in rows if r["cls"] == "bad")
         accepted = [r for r in report if r["confirmed"]]
         rejected = [r for r in report if not r["confirmed"]]
-        payload = {"report": accepted, "rejected": rejected, "ground": rows}
+        payload = {"report": accepted, "rejected": rejected, "ground": rows,
+                   "replans": self.recovery.attempts, "failures": self.recovery.failures,
+                   "searched": self.recovery.searched, "completed": self.recovery.completed}
         report_name = None
         if hasattr(self.robot, "snapshot_dir"):
             report_name = f"{time.time_ns()}_mission_report.json"
             (Path(self.robot.snapshot_dir) / report_name).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        message = ("任务完成：发现杯子，已停止旋转并保存照片" if any(r.get("source") == "visual_detection" for r in accepted)
+        cup = "红色水杯" if any(r.get("name") == "red_cup" for r in accepted) else "杯子"
+        message = (f"任务完成：发现{cup}，已停止旋转并保存照片" if any(r.get("source") == "visual_detection" for r in accepted)
                    else f"任务完成：确认 {len(accepted)} 条；未确认 {len(rejected)} 条（未计入确认汇报）")
+        if self.recovery.zone and accepted:
+            message += f"；观测点位于 {self.recovery.zone} 区，目标未测距"
+        if self.recovery.attempts:
+            message += f"；重规划 {self.recovery.attempts} 次"
         self.ev("brain", "汇报", message, "ok",
                 report_name, data=payload)
         self.ui("plan", {"plan": plan, "cur": -1})
+        return True
+
+    def _require_ready(self):
+        # Never release a latch, clear cancellation or re-run prepare_task here.
+        if self.operator_ready is not None and not self.operator_ready():
+            raise RuntimeError("原操作端控制权或心跳已失效")
+        state = self.robot.replan_state()
+        if self._stop_event.is_set() or self.robot.estopped() or state.get("ready") is not True:
+            raise RuntimeError(state.get("reason") or "取消、急停、反馈失效或旧导航未结束")
+        if not usable_charge(state.get("battery_pct")):
+            raise RuntimeError("电量低于 15% 或读数不可用")
+        return state
+
+    def _recover(self, index):
+        rec = self.recovery
+        code = self._failure_code
+        if not code:
+            return False
+        reason = self._skill_failure_reason or code
+        failure = {"code": code, "reason": reason, "zone": rec.zone,
+                   "step": self.plan[index], "attempt": rec.attempts}
+        rec.failures.append(failure)
+        self.ev("brain", "步骤失败", reason, "warn", data=failure)
+        proposal = rec.propose(self.cfg, self.plan[index:], code)
+        if not proposal:
+            limit = rec.attempts >= MAX_REPLANS
+            self._skill_failure_reason = reason + ("；重规划已达 2 次上限" if limit else "；无授权的替代步骤")
+            return False
+        new_plan, action = proposal
+        rec.attempts += 1
+        record = {"type": "replan", "attempt": rec.attempts, "max_attempts": MAX_REPLANS,
+                  "failure": failure, "action": action, "next_zone": rec.zone,
+                  "old_plan": self.plan[index:], "new_plan": new_plan,
+                  "completed": list(rec.completed), "searched": list(rec.searched),
+                  "stop_confirmed": False, "passed": False}
+        try:
+            if not self.robot.confirm_stopped():
+                raise RuntimeError("未确认停车")
+            record["stop_confirmed"] = True
+            record["feedback"] = self._require_ready()
+            record["pose"] = self.robot.pose()
+            gate = check_plan(new_plan, self.cfg, list(self.landmarks))
+            record["checks"] = gate.checks
+            self.ui("gate", {"checks": gate.checks, "passed": gate.passed})
+            if not gate.passed:
+                raise RuntimeError(gate.summary())
+            if any(s["skill"] == "scan_capture" for s in new_plan):
+                prepare = getattr(self.robot, "prepare_search", None)
+                if prepare:
+                    prepare()
+            self._require_ready()
+        except Exception as exc:
+            self._skill_failure_reason = f"重规划拒绝：{exc}"
+            record["blocked"] = str(exc)
+            self.ev("brain", "重规划", self._skill_failure_reason, "fail", data=record)
+            return False
+        record["passed"] = True
+        self.ev("brain", "重规划", f"重规划 {rec.attempts}/{MAX_REPLANS}：{action}，复审通过",
+                "info", data=record)
+        self._photo_only = code == "PHOTO_UNCONFIRMED"
+        self._recapturing = code == "VLM_CONFLICT"
+        self.plan = new_plan
+        self._skill_failure_reason = ""
         return True
 
     # ---------- 技能（每个都有前置/后置条件，失败即返回 False） ----------
@@ -244,6 +343,7 @@ class Mission:
     def _skill_go_to(self, p: dict, report: list) -> bool:
         self.ev("mid", "小脑", f"执行 <code>go_to({p['x']}, {p['y']})</code> → Nav2", "info")
         if not self.robot.go_to(p["x"], p["y"]):
+            self._failure_code = getattr(self.robot, "navigation_failure_code", None)
             reason = getattr(self.robot, "last_failure_reason", "") or "导航失败或停车反馈未确认"
             self._skill_failure_reason = reason
             self.ev("mid", "导航失败", reason, "fail")
@@ -260,10 +360,21 @@ class Mission:
 
     def _skill_scan_capture(self, p: dict, report: list) -> bool:
         direction = "顺时针" if search_rotation_sign(self.cfg) < 0 else "逆时针"
-        self.ev("mid", "小脑", f"执行 <code>scan_capture</code>：{direction}最多转一圈，检测到杯子即停，停稳后确认画面并拍照", "info")
-        result = self.robot.scan_capture(p["object"])
+        action = "原地等待新帧，不转动" if self._photo_only else f"{direction}最多转一圈，停稳后确认并拍照"
+        self.ev("mid", "小脑", f"执行 <code>scan_capture</code>：{action}", "info")
+        if self._photo_only:
+            result = self.robot.recheck_photo(p["object"])
+        else:
+            result = self.robot.scan_capture(p["object"])
+        if self.recovery.zone and self.recovery.zone not in self.recovery.searched:
+            self.recovery.searched.append(self.recovery.zone)
         if result.get("status") != "found":
-            reason = "旋转一圈未找到杯子，已停车，没有生成杯子照片" if result.get("status") == "not_found" else result.get("reason", "搜索未完成")
+            self._failure_code = {"not_found": "TARGET_NOT_FOUND",
+                                  "unconfirmed": "PHOTO_UNCONFIRMED"}.get(result.get("status"))
+            if self._photo_only and self._failure_code == "PHOTO_UNCONFIRMED":
+                self._failure_code = "TARGET_MOVED"  # No longer visible, motion is not established.
+            label = "红色水杯" if p["object"] == "red_cup" else "杯子"
+            reason = f"旋转一圈未找到{label}，已停车，没有生成杯子照片" if result.get("status") == "not_found" else result.get("reason", "搜索未完成")
             self._skill_failure_reason = reason
             self.ev("mid", "杯子搜索", reason, "fail", data=result)
             return False
@@ -271,14 +382,17 @@ class Mission:
             return False
         detection = result.get("detection", {})
         confidence = detection.get("conf")
-        if (not result.get("snap") or detection.get("cls") != p["object"] or
+        if (not result.get("snap") or detection.get("cls") != "cup" or
+            p["object"] not in ("cup", "red_cup") or
+            (p["object"] == "red_cup" and detection.get("color") != "red") or
             not isinstance(confidence, (int, float)) or isinstance(confidence, bool) or
             not math.isfinite(confidence) or not self.cfg["brain"]["detector_min_conf"] <= confidence <= 1):
             self.ev("mid", "杯子搜索", "未得到可确认的杯子照片", "fail")
             return False
         self.ev("mid", "杯子照片", "检测到杯子后已停车，照片已保存；点击照片文件查看", "ok", result["snap"], data=result)
         report.append({"name": p["object"], "confirmed": True, "pose": self.robot.pose()[:2],
-                       "source": "visual_detection", "range_confirmed": False, "snap": result["snap"]})
+                       "source": "visual_detection", "range_confirmed": False, "snap": result["snap"],
+                       "observed_from": self.recovery.zone, "color": detection.get("color")})
         return True
 
     def _skill_rotate_scan(self, p: dict, report: list) -> bool:
@@ -339,6 +453,8 @@ class Mission:
             self.ev("brain", "守门层", "VLM 调用次数达课程上限，跳过汇报", "warn")
             return False
         self.ev("brain", "大脑", "执行 <code>capture_report</code>：拍照上云 → VLM 结构化描述", "info")
+        if self._recapturing and hasattr(self.robot, "wait_for_new_frame"):
+            self.robot.wait_for_new_frame()
         snap = self.robot.capture("step_scene.jpg")
         t0 = time.time()
         out = self.robot.vlm_report(snap, p["question"])
@@ -350,6 +466,20 @@ class Mission:
         snapshot_detections = getattr(self.robot, "snapshot_detections", lambda _: self.robot.detections())(snap)
         seen = {d["cls"] for d in snapshot_detections if d["conf"] >= self.cfg["brain"]["detector_min_conf"] and
                 isinstance(d.get("range"), (float, int)) and math.isfinite(d["range"]) and d["range"] > 0}
+        # Conflicts require a new image. Never append assertions from a discarded frame.
+        conflict = any(str(o.get("name", "")).lower() not in seen for o in objs)
+        if out.get("source") == "unavailable":
+            self._skill_failure_reason = "VLM 不可用，无法完成本次汇报"
+            return False
+        mixed = conflict and any(str(o.get("name", "")).lower() in seen for o in objs)
+        # A fresh second frame can retain verified objects while rejecting individual false claims.
+        repeated = self._recapturing
+        if (conflict and not (mixed and repeated)) or out.get("uncertain"):
+            self._failure_code = "VLM_CONFLICT"
+            self._skill_failure_reason = "视觉回答不确定或与同帧检测冲突"
+            self.ev("audit", "复核", self._skill_failure_reason, "warn", snap,
+                    data={"objects": objs, "detected": sorted(seen)})
+            return False
         for o in objs:
             name = str(o.get("name", "")).lower()
             if name in seen:

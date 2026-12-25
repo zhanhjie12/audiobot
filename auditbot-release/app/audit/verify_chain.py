@@ -55,7 +55,11 @@ def ground_check(path: str, truth_cfg: str) -> int:
             print(f"\n[seq {ev['seq']}] 汇报条目接地核对：")
             for r in ev["data"]["report"]:
                 px, py = r["pose"]
-                near = [t for t in truth if t["cls"] == r["name"] and math.hypot(t["x"] - px, t["y"] - py) < 1.2]
+                red_cup = r["name"] == "red_cup"
+                label = "cup" if red_cup else r["name"]
+                near = [t for t in truth if t["cls"] == label
+                        and (not red_cup or r.get("color") == t.get("color") == "red")
+                        and math.hypot(t["x"] - px, t["y"] - py) < 1.2]
                 if r["confirmed"] and near:
                     print(f"  ✓ {r['name']:<18} 真值 {near[0]['id']}@({near[0]['x']},{near[0]['y']}) 一致")
                 elif r["confirmed"]:

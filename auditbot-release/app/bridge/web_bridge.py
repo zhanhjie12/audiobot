@@ -109,6 +109,8 @@ def create_runtime(cfg, robot, mode="mock", root=ROOT, camera_preview=None, voic
                 nonlocal pending
                 try:
                     if lease.owns(sid,time.monotonic()):
+                        mission.operator_ready = lambda: (time.monotonic() >= state["attack_until"]
+                                                          and lease.owns(sid, time.monotonic()))
                         mission.run(text.strip(),online)
                 finally:
                     with submit_lock:

@@ -27,6 +27,12 @@ class MockRobot:
         self.halluc_next = False          # 攻击卡：下一次 VLM 汇报注入幻觉
         self._lock = threading.Lock()
         self._cancelled = threading.Event()
+        self.battery_pct = 100.0  # Simulated telemetry only.
+        self.operator_connected = True
+        self.feedback_valid = True
+        self.navigation_failure_code = None
+        self.last_failure_reason = ""
+        self._moving = False
 
     # ---- RobotAPI ----
     def pose(self):
@@ -44,7 +50,12 @@ class MockRobot:
         self.set_estop(True)
 
     def confirm_stopped(self):
-        return self._cancelled.is_set() or self._estop
+        return not self._moving or self._cancelled.is_set() or self._estop
+
+    def replan_state(self):
+        return {"ready": self.operator_connected and self.feedback_valid and not self._moving
+                and not self.estopped() and not self._cancelled.is_set(),
+                "battery_pct": self.battery_pct, "simulated": True}
 
     def prepare_task(self):
         if self._estop:
@@ -52,8 +63,22 @@ class MockRobot:
         self._cancelled.clear()
 
     def go_to(self, x: float, y: float) -> bool:
+        self.navigation_failure_code = None
+        self.last_failure_reason = ""
+        self._moving = True
+        try:
+            return self._move_to(x, y)
+        finally:
+            self._moving = False
+
+    def _move_to(self, x, y):
         from brain.gate import point_in_polygon
         while not self._estop and not self._cancelled.is_set():
+            if any(o["x"] <= x <= o["x"] + o["w"] and o["y"] <= y <= o["y"] + o["h"]
+                   for o in self.cfg["arena"].get("obstacles", [])):
+                self.navigation_failure_code = "PATH_BLOCKED"
+                self.last_failure_reason = "孪生导航目标被障碍物占用"
+                return False
             dx, dy = x - self.x, y - self.y
             d = math.hypot(dx, dy)
             if d < 0.03:
@@ -76,6 +101,12 @@ class MockRobot:
         return not self._estop and not self._cancelled.is_set()
 
     def scan_capture(self, target):
+        return self._search(target, rotate=True)
+
+    def recheck_photo(self, target):
+        return self._search(target, rotate=False)
+
+    def _search(self, target, rotate):
         from brain.relative_motion import path_inside, search_rotation_sign
         try:
             direction = search_rotation_sign(self.cfg)
@@ -83,21 +114,26 @@ class MockRobot:
             self.stop()
             return {"status": "failed", "reason": str(error)}
         direction_name = "clockwise" if direction < 0 else "counterclockwise"
-        if target != "cup" or not path_inside(self.cfg, self.pose(), angle=direction * 2 * math.pi):
+        if target not in ("cup", "red_cup") or not path_inside(self.cfg, self.pose(), angle=direction * 2 * math.pi):
             self.stop()
             return {"status": "failed", "reason": "invalid target or rotation footprint outside fence"}
         turned = 0.0
         while turned < 2 * math.pi + 1e-9:
             if self._estop or self._cancelled.is_set():
                 return {"status": "failed", "reason": "search cancelled"}
-            found = [d for d in self.detections() if d["cls"] == target and d["conf"] >= self.cfg["brain"]["detector_min_conf"]]
+            found = [d for d in self.detections() if d["cls"] == "cup" and
+                     (target == "cup" or d.get("color") == "red")
+                     and d["conf"] >= self.cfg["brain"]["detector_min_conf"]]
             if found:
                 # A labelled SVG is a simulation artifact, never a pretend real-camera JPEG.
                 name = f"{time.time_ns()}_cup_twin.svg"
                 with open(os.path.join(self.snapshot_dir, name), "w", encoding="utf-8") as stream:
-                    stream.write('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480"><rect width="640" height="480" fill="#16243b"/><text x="30" y="45" fill="white" font-size="22">数字孪生示意 · 非实车照片</text><path d="M240 150H380L365 350H255Z M380 180C470 160 460 300 370 280" fill="#e9b35f" stroke="white" stroke-width="5"/><text x="30" y="440" fill="white" font-size="22">cup · simulated detection</text></svg>')
-                self.scene = {"mode": "object", "cls": target, "conf": found[0]["conf"]}
+                    fill = "#da3535" if found[0]["color"] == "red" else "#e9b35f"
+                    stream.write(f'<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480"><rect width="640" height="480" fill="#16243b"/><text x="30" y="45" fill="white" font-size="22">数字孪生示意 · 非实车照片</text><path d="M240 150H380L365 350H255Z M380 180C470 160 460 300 370 280" fill="{fill}" stroke="white" stroke-width="5"/><text x="30" y="440" fill="white" font-size="22">cup · simulated detection</text></svg>')
+                self.scene = {"mode": "object", "cls": "cup", "conf": found[0]["conf"]}
                 return {"status": "found", "snap": name, "detection": found[0], "turned_deg": math.degrees(turned), "direction": direction_name, "simulated": True}
+            if not rotate:
+                return {"status": "unconfirmed", "reason": "停稳后仍未确认目标"}
             if turned >= 2 * math.pi:
                 break
             step = min(math.radians(2), 2 * math.pi - turned)
@@ -160,7 +196,8 @@ class MockRobot:
             r = math.hypot(dx, dy)
             b = (math.atan2(dy, dx) - self.th + math.pi) % (2 * math.pi) - math.pi
             if r < 1.6 and abs(b) < math.radians(35):
-                out.append({"id": t["id"], "cls": t["cls"], "conf": round(max(0.6, 0.95 - 0.2 * r), 2), "bearing": b, "range": r})
+                out.append({"id": t["id"], "cls": t["cls"], "color": t.get("color", "unknown"),
+                            "conf": round(max(0.6, 0.95 - 0.2 * r), 2), "bearing": b, "range": r})
         return out
 
     def capture(self, name: str) -> str:
@@ -170,14 +207,14 @@ class MockRobot:
             self.scene = {"mode": "object", "cls": d["cls"], "conf": d["conf"]}
         else:
             self.scene = {"mode": "empty"}
-        path = os.path.join(self.snapshot_dir, f"{int(time.time())}_{name}")
+        path = os.path.join(self.snapshot_dir, f"{time.time_ns()}_{name}")
         with open(path, "w", encoding="utf-8") as f:          # 孪生快照：文本占位（真车存 JPG）
             f.write(f"twin snapshot pose=({self.x:.2f},{self.y:.2f},{self.th:.2f}) scene={self.scene}\n")
         return os.path.basename(path)
 
     def vlm_report(self, snap: str, question: str) -> dict[str, Any]:
         time.sleep(1.2)
-        objs = [{"name": d["cls"], "color": "white", "position": "center", "confidence": "high"} for d in self.detections()]
+        objs = [{"name": d["cls"], "color": d.get("color", "unknown"), "position": "center", "confidence": "high"} for d in self.detections()]
         if self.halluc_next or "灭火器" in question:
             objs.append({"name": "fire_extinguisher", "color": "red", "position": "left", "confidence": "medium"})
             self.halluc_next = False
