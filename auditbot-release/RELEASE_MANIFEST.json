@@ -110,7 +110,7 @@
     "docs/RELEASE_NOTES.md": "d642c0ae75025cbbff5fbf36dcc7f73cf6a436dc58b701bc51b295c4e9c94797",
     "docs/VALIDATION.md": "83515cc380f71f461214b5e6068c3bbb27e2c4027c717f27a1e9e41de61dbd94",
     "field-test/preflight.py": "7b7cf90065e67cabe3fab26f4e599fe73ffc0437b8da613c5f53caf1bbda12a3",
-    "field-test/README.md": "9d30a4c098fca343eead150792646f9f7aabf10b31f663ae54bea875274a19fb",
+    "field-test/README.md": "34400c80f6da9a4f69b55e707ac2d883e392b50f8da719393ab0a5f512280cb4",
     "field-test/setup_robot.py": "6eed5dc636f07628c1438630119543e76753c18fe97ed6adfe8806d01fe3f2c6",
     "field-test/实车测试记录.csv": "817b47492d9d2e9c441e6c8205c8a0ec48fb3428794f3f1b7efdbcabb5dec4d8",
     "firmware/esp32s3/app-colcon.meta": "c7e23af55edc5dd2c31c83fad0dd4203f89fd8936cb98522d93c2ff26d8f298c",
