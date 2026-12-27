@@ -37,7 +37,28 @@ git merge --ff-only origin/feat/bounded-replanning
 cd auditbot-release
 ```
 
-后续所有树莓派终端都从 `auditbot-release/` 开始。先检查当前版本、控制板和雷达设备路径，拷贝一份记录表到自己的工作目录。预检报告写在仓库外，文件名带时间。
+### 一键检查并补装
+
+后续所有树莓派终端都从 `auditbot-release/` 开始。用 Ubuntu 24.04 64 位（arm64 或 amd64）、系统 Python 3.12 和普通用户的新终端。先确认已配置 [Ubuntu Universe 和 ROS 2 Jazzy 软件源](../docs/INSTALL.md)。首次补装需要网络、足够的磁盘空间和 sudo 权限。不要给整条命令加 sudo，也不用提前激活虚拟环境。联调 ZIP 需要放进完整工程。
+
+```bash
+/usr/bin/python3 field-test/setup_robot.py --install
+```
+
+只想检查就去掉 `--install`。**退出码 0 表示软件检查通过，1 表示有缺项，2 表示检查或安装出错。** 系统包缺失时，补齐后才能继续核对 ROS 和模型。安装中断可在同一目录重跑。完整环境重复运行时仍会核对版本、导入依赖、检查 rosdep 和校验模型，无须重复安装、拉取或构建。
+
+| 检查项 | 安装模式的处理 |
+| --- | --- |
+| 系统 | 只向 APT 提交缺失的包，包括缺少的 Jazzy、Nav2、SLAM、OpenCV、ALSA 和构建工具。仅系统安装和 rosdep 初始化等步骤可能提示 sudo 密码 |
+| Python | 缺少时创建启用系统包的 `.venv`。按项目两份依赖清单检查，缺包或版本不符才调用 pip。若提示旧虚拟环境不兼容，先备份移走再重试 |
+| ROS | 按固定提交补齐 Agent 源码，核对 rosdep，缺构建结果时串行构建。遇到已有不同提交会停下，不重置代码。默认按安装标记判断，更新 ROS 源码后请执行 `/usr/bin/python3 field-test/setup_robot.py --install --rebuild` |
+| 模型 | 按 `app/brain/config_exhibit.yaml` 补默认 RT-DETRv2-S 或标准 YOLO11n，并准备中文 Vosk。校验标准权重及 Vosk 压缩包的 SHA-256。已解压的 Vosk 检查关键文件，自定义检测路径只核对文件是否存在。损坏的已有文件先核对、备份移走再重试 |
+
+安装器不刷固件、不改用户组、服务、地图或密钥，不启动节点或发车。仍需现场确认串口权限、急停、真实电量、相机、地图和 VLM。仓库的安装测试使用模拟系统命令和小型模型样本，首次上车应保留实际输出。
+
+### 静态预检
+
+先检查当前版本、控制板和雷达设备路径，拷贝一份记录表到自己的工作目录。预检报告写在仓库外，文件名带时间。
 
 ```bash
 git rev-parse --short HEAD
@@ -51,7 +72,7 @@ python3 field-test/preflight.py --voice 2>&1 | tee "$HOME/auditbot-preflight-$st
 
 [预检脚本](preflight.py)调用离线规划器和静态守门，不启动 ROS、不控制车辆、不请求在线推理。退出码 0 代表静态检查通过，1 代表有待查项，2 代表检查中断。它检查是否包含功能基线 `6736136`，实际版本以本次 HEAD 为准。**未修改的示例配置会报告约 2 m 场地、缺 B 点和没有备选搜索区，这是预期结果。**
 
-车端缺少 ROS、模型或工作空间时，按[安装说明](../docs/INSTALL.md)完成系统包、虚拟环境、`vcs import`、`rosdep` 和 `colcon build`。安装文档里的根目录是 `auditbot-release/`，构建结束从 `ros2_ws/` 返回上一级。不要在同一套已构建的工作空间重复导入依赖。只缺 PyYAML 时，在当前 Python 虚拟环境运行 `python3 -m pip install PyYAML` 即可先做离线预检。
+手工排错见[安装说明](../docs/INSTALL.md)。只想在电脑上做离线预检时，可跳过车端安装，在当前 Python 虚拟环境运行 `python3 -m pip install PyYAML` 后执行 `python3 field-test/preflight.py --voice`。
 
 ## 3 场地配置与启动
 

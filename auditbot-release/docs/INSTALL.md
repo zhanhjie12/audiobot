@@ -6,6 +6,18 @@
 export AUDITBOT_ROOT="$PWD"
 ```
 
+## 一键准备树莓派软件
+
+使用 64 位 Ubuntu 24.04、系统 Python 3.12 和 Git。先按 [ROS 2 Jazzy 官方安装说明](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html) 配置 Ubuntu Universe 和 ROS 2 软件源。已经能通过 APT 安装 Jazzy 包的机器可跳过配源。脚本不会添加软件源、替换密钥或执行系统整体升级。
+
+在普通用户的新终端进入 `auditbot-release/`，不要激活虚拟环境。首次补装需联网及 sudo 权限。
+
+```bash
+/usr/bin/python3 field-test/setup_robot.py --install
+```
+
+去掉 `--install` 可先检查现状。通过后直接进行[实车静态预检](../field-test/README.md#2-拉取与预检)。以下手工安装流程供分步操作和排错使用，已经完成的步骤无需重复。
+
 ## 树莓派应用和 ROS
 
 已安装 ROS 2 Jazzy 后，安装系统依赖：

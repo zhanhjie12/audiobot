@@ -4,15 +4,15 @@
 
 **环境**　树莓派 Ubuntu、Python 3.12、ROS 2 Jazzy、Nav2、AMCL、vision_msgs、已构建的 `ros2_ws` 和 micro-ROS Agent。车上需要 ESP32-S3 配套固件、编码器、IMU、STL-19P 雷达、USB 相机和可用急停。另备实测地图、检测权重、支持图片的 VLM 与真实电量话题。下方启动方式还需 Vosk 中文模型。详见[环境清单与从零安装](auditbot-release/field-test/README.md#1-环境清单)。
 
-**第一次接车，先做离线检查。** 已有车端工程先备份现场配置、地图和服务路径。新副本可以这样拉取，预检只需 Git、Python 3.12 和 PyYAML。Git 已包含展开的联调包，也可[单独下载联调包 ZIP](tools/auditbot-field-test.zip)，在已有的新版 `auditbot-release/` 下解压得到 `field-test/`。ZIP 只含预检脚本、手册和空白记录表。
+**第一次接车，先补齐软件再做静态预检。** 在树莓派 Ubuntu 24.04 64 位的新终端执行，准备好 Git、系统 Python 3.12、sudo、网络和 [ROS 2 Jazzy 软件源](auditbot-release/docs/INSTALL.md)。已有车端工程先备份现场配置、地图和服务路径。Git 已包含展开的联调包，也可[单独下载联调包 ZIP](tools/auditbot-field-test.zip)，在已有的新版 `auditbot-release/` 下解压得到 `field-test/`。ZIP 包含安装和预检脚本、手册及空白记录表，需要配合完整工程使用。
 
 ```bash
 git clone --single-branch -b feat/bounded-replanning https://github.com/zhanhjie12/audiobot.git audiobot-final
 cd audiobot-final/auditbot-release
-python3 field-test/preflight.py --voice
+/usr/bin/python3 field-test/setup_robot.py --install && .venv/bin/python field-test/preflight.py --voice
 ```
 
-仓库示例场地约 2 m，只有 A 区。缺 B 点时巡检会整条拒绝。**先核对实际场地、设备和模型，再启动实车。** 已部署机器从 [更新已有副本](auditbot-release/field-test/README.md#2-拉取与预检) 开始。
+仅检查软件可运行 `/usr/bin/python3 field-test/setup_robot.py`。加 `--install` 只补缺项，不会发车。已部署机器从[更新已有副本与安装说明](auditbot-release/field-test/README.md#2-拉取与预检)开始。示例场地约 2 m，只有 A 区。缺 B 点时巡检会整条拒绝。**先核对实际场地、设备和模型，再启动实车。**
 
 1. 在 `auditbot-release/` 按[场地配置与启动](auditbot-release/field-test/README.md#3-场地配置与启动)准备，执行 `bash app/launch/run_car.sh --check`。通过后确认没有旧服务运行，再在现场看护下执行 `bash app/launch/run_car.sh --voice`。
 2. [通过 SSH 打开看板并初始化定位](auditbot-release/field-test/README.md#4-连接看板和初始化定位)。实车必须与配置的 S 点、朝向相符才能使用 `--at-s`。保持急停，先核对定位和底盘。
