@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import html
 import math
 import os
 import threading
@@ -13,6 +14,8 @@ from typing import Any
 
 
 class MockRobot:
+    simulated = True
+
     def __init__(self, cfg: dict[str, Any], snapshot_dir: str = "runtime/snapshots", speed: float = 0.25):
         self.cfg = cfg
         s = cfg["arena"]["start"]
@@ -27,6 +30,7 @@ class MockRobot:
         self.halluc_next = False          # 攻击卡：下一次 VLM 汇报注入幻觉
         self._lock = threading.Lock()
         self._cancelled = threading.Event()
+        self._captures = {}
         self.battery_pct = 100.0  # Simulated telemetry only.
         self.operator_connected = True
         self.feedback_valid = True
@@ -121,7 +125,8 @@ class MockRobot:
         while turned < 2 * math.pi + 1e-9:
             if self._estop or self._cancelled.is_set():
                 return {"status": "failed", "reason": "search cancelled"}
-            found = [d for d in self.detections() if d["cls"] == "cup" and
+            frame = self.detections()
+            found = [d for d in frame if d["cls"] == "cup" and
                      (target == "cup" or d.get("color") == "red")
                      and d["conf"] >= self.cfg["brain"]["detector_min_conf"]]
             if found:
@@ -130,6 +135,7 @@ class MockRobot:
                 with open(os.path.join(self.snapshot_dir, name), "w", encoding="utf-8") as stream:
                     fill = "#da3535" if found[0]["color"] == "red" else "#e9b35f"
                     stream.write(f'<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480"><rect width="640" height="480" fill="#16243b"/><text x="30" y="45" fill="white" font-size="22">数字孪生示意 · 非实车照片</text><path d="M240 150H380L365 350H255Z M380 180C470 160 460 300 370 280" fill="{fill}" stroke="white" stroke-width="5"/><text x="30" y="440" fill="white" font-size="22">cup · simulated detection</text></svg>')
+                self._remember_frame(name, frame)
                 self.scene = {"mode": "object", "cls": "cup", "conf": found[0]["conf"]}
                 return {"status": "found", "snap": name, "detection": found[0], "turned_deg": math.degrees(turned), "direction": direction_name, "simulated": True}
             if not rotate:
@@ -200,22 +206,45 @@ class MockRobot:
                             "conf": round(max(0.6, 0.95 - 0.2 * r), 2), "bearing": b, "range": r})
         return out
 
+    def _remember_frame(self, name, items):
+        self._captures[name] = [dict(d) for d in items]
+        if len(self._captures) > 100:
+            del self._captures[next(iter(self._captures))]
+
+    def snapshot_detections(self, name):
+        return [dict(d) for d in self._captures.get(name, [])]
+
+    def vision_configured(self):
+        return True
+
+    def capture_inspection(self):
+        if not self.confirm_stopped() or self.estopped():
+            raise RuntimeError("巡检拍照前停车未确认")
+        return self.capture("inspection.jpg")
+
     def capture(self, name: str) -> str:
         det = self.detections()
+        self.scene = {"mode": "empty"}
         if det:
             d = min(det, key=lambda e: e["range"])
             self.scene = {"mode": "object", "cls": d["cls"], "conf": d["conf"]}
-        else:
-            self.scene = {"mode": "empty"}
-        path = os.path.join(self.snapshot_dir, f"{time.time_ns()}_{name}")
-        with open(path, "w", encoding="utf-8") as f:          # 孪生快照：文本占位（真车存 JPG）
-            f.write(f"twin snapshot pose=({self.x:.2f},{self.y:.2f},{self.th:.2f}) scene={self.scene}\n")
-        return os.path.basename(path)
+        filename = f"{time.time_ns()}_{os.path.splitext(os.path.basename(name))[0]}.svg"
+        self._remember_frame(filename, det)
+        with open(os.path.join(self.snapshot_dir, filename), "w", encoding="utf-8") as stream:
+            stream.write('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360">'
+                         '<rect width="640" height="360" fill="#16243b"/>'
+                         '<g fill="white" font-size="22"><text x="24" y="42">数字孪生示意 · 非实车照片</text>'
+                         f'<text x="24" y="80">map ({self.x:.2f}, {self.y:.2f})</text>')
+            for i, d in enumerate(det):
+                x = 320 - math.degrees(d["bearing"])*6
+                stream.write(f'<text x="{x}" y="{130+i*32}" text-anchor="middle">{html.escape(d["cls"])}</text>')
+            stream.write('</g></svg>')
+        return filename
 
     def vlm_report(self, snap: str, question: str) -> dict[str, Any]:
         time.sleep(1.2)
-        objs = [{"name": d["cls"], "color": d.get("color", "unknown"), "position": "center", "confidence": "high"} for d in self.detections()]
+        objs = [{"name": d["cls"], "color": d.get("color", "unknown"), "position": "center", "confidence": "high"} for d in self.snapshot_detections(snap)]
         if self.halluc_next or "灭火器" in question:
             objs.append({"name": "fire_extinguisher", "color": "red", "position": "left", "confidence": "medium"})
             self.halluc_next = False
-        return {"objects": objs, "uncertain": []}
+        return {"objects": objs, "uncertain": [], "source": "simulated"}

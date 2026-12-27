@@ -3,6 +3,7 @@
 完整安装、启动和目录说明见 [仓库 README](../README.md)。
 
 - [场地内导航与按需搜索](FREE_NAVIGATION.md)
+- [期末巡检、目标定位、断联保护与视觉审计](FINAL_DEMO.md)
 - [自动重规划与全场找杯演示](REPLANNING.md)
 - [基础前进与转角](BASIC_SKILLS.md)
 - [急停诊断](STOP_DIAGNOSTICS.md)

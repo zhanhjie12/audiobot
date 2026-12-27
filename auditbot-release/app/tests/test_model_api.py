@@ -1,6 +1,7 @@
 """Provider/auth isolation and strict JSON regression checks; no real API calls."""
 import copy
 import io
+import os
 import json
 from pathlib import Path
 import sys
@@ -29,7 +30,20 @@ def cfg(tmp_path, monkeypatch):
     return copy.deepcopy(data)
 
 
-def test_private_key_and_matching_vision_provider(cfg):
+POSIX_KEY_FILES = hasattr(os, "O_NOFOLLOW") and hasattr(os, "getuid")
+
+
+@pytest.fixture
+def authenticated(cfg, monkeypatch):
+    # On Windows only environment keys are supported. Exercise the same provider
+    # selection, request payload and error handling on both platforms.
+    if not POSIX_KEY_FILES:
+        monkeypatch.setenv("LLM_API_KEY", "test-secret")
+    return cfg
+
+
+def test_private_key_and_matching_vision_provider(authenticated):
+    cfg = authenticated
     llm, vlm = model_settings(cfg), model_settings(cfg, "vlm")
     assert llm.api_key == vlm.api_key == "test-secret"
     assert llm.base_url == vlm.base_url == "https://api.deepseek.com"
@@ -40,14 +54,19 @@ def test_private_key_and_matching_vision_provider(cfg):
 def test_insecure_key_file_rejected(cfg):
     path = Path(cfg["brain"]["llm_key_file"])
     path.chmod(0o644)
-    with pytest.raises(ValueError, match="chmod 600"):
+    with pytest.raises(ValueError, match="chmod 600" if POSIX_KEY_FILES else "不支持安全读取"):
         model_settings(cfg)
 
 
 def test_symlink_key_rejected(cfg, tmp_path):
     link = tmp_path / "link.key"
-    link.symlink_to(cfg["brain"]["llm_key_file"])
-    with pytest.raises(OSError):
+    try:
+        link.symlink_to(cfg["brain"]["llm_key_file"])
+    except OSError as exc:
+        if getattr(exc, "winerror", None) != 1314:
+            raise
+        pytest.skip("Windows account lacks symlink creation permission")
+    with pytest.raises(OSError if POSIX_KEY_FILES else ValueError):
         read_key_file(str(link))
 
 
@@ -59,12 +78,14 @@ def test_openai_key_never_used_for_deepseek(cfg, monkeypatch):
     assert model_settings(cfg).api_key == "deepseek-key"
 
 
-def test_vision_other_endpoint_does_not_inherit_key(cfg, monkeypatch):
+def test_vision_other_endpoint_does_not_inherit_key(authenticated, monkeypatch):
+    cfg = authenticated
     monkeypatch.setenv("VLM_BASE_URL", "https://different.example/v1")
     assert not model_settings(cfg, "vlm").api_key
 
 
-def test_correct_request_and_truncated_json_rejected(cfg, tmp_path, monkeypatch):
+def test_correct_request_and_truncated_json_rejected(authenticated, tmp_path, monkeypatch):
+    cfg = authenticated
     planner = Planner(cfg, str(tmp_path))
     plan = [{"skill": "go_home", "params": {}}]
     finish = ["stop"]
@@ -86,7 +107,8 @@ def test_correct_request_and_truncated_json_rejected(cfg, tmp_path, monkeypatch)
         planner._llm("回起点")
 
 
-def test_unauthorized_falls_back_without_leaking(cfg, tmp_path, monkeypatch):
+def test_unauthorized_falls_back_without_leaking(authenticated, tmp_path, monkeypatch):
+    cfg = authenticated
     planner = Planner(cfg, str(tmp_path))
     def reject(request, timeout):
         raise urllib.error.HTTPError(request.full_url, 401, "test-secret", {}, None)

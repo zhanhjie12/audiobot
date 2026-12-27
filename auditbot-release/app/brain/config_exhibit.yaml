@@ -44,7 +44,7 @@ safety:
   max_linear: 0.05             # 当前小场地首次联调限速5cm/s。
   max_angular: 0.30
   fence_stop: true
-  operator_timeout_s: 2.0     # 浏览器/网络允许短时抖动；连续2秒失联仍锁存停车。
+  operator_timeout_s: 0.5     # 失联锁存，给底盘制动留出时间。
   command_timeout_s: 0.25
   odom_timeout_s: 0.3
   scan_timeout_s: 0.5
@@ -92,7 +92,9 @@ real:
   camera_intrinsics: {fx: null, fy: null, cx: null, cy: null, width: 640, height: 480, distortion: null}
   detector_backend: rtdetrv2
   detector_model: ../models/rtdetr-v2-s  # RT-DETRv2-S / R18；安装步骤见 models/README.md。
-  class_names: {"41": cup, cup: cup}  # 当前展位只验收杯子。
+  # YOLO COCO 序号与 RT-DETR 类名。巡检与寻杯共用同帧证据。
+  class_names: {"41": cup, cup: cup, "39": bottle, bottle: bottle, "56": chair, chair: chair,
+                "0": person, person: person, "63": laptop, laptop: laptop, "73": book, book: book}
 
 # 脑干（固件契约，与综 I《接口契约表》一致）
 stem:
@@ -108,7 +110,7 @@ brain:
   llm_key_file: ../secrets/deepseek.key   # 纯密钥文件，权限600；不写入本配置
   llm_timeout_s: 20
   llm_max_tokens: 1024
-  # VLM默认继承同一provider/model/key；只有执行capture_report才发送照片。
+  # VLM默认继承同一provider/model/key；在线巡检及全场搜索审计会发送任务照片。
   vlm_timeout_s: 25
   vlm_max_tokens: 1024
   temperature: 0
@@ -118,6 +120,6 @@ brain:
 
 # 展示
 exhibit:
-  freeze_after_s: 2.0                     # 看板断流冻结阈值（C3）
+  freeze_after_s: 0.7                     # 看板断流冻结阈值（C3）
   chain_path: runtime/chain.jsonl
   snapshot_dir: runtime/snapshots

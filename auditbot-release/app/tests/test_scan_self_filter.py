@@ -16,8 +16,14 @@ def exhibit():
 
 
 def scan():
-    from sensor_msgs.msg import LaserScan
-    msg = LaserScan()
+    if importlib.util.find_spec("sensor_msgs") is not None:
+        from sensor_msgs.msg import LaserScan
+        msg = LaserScan()
+    else:
+        # The filter takes a data object. Exercise the same geometry and deepcopy
+        # assertions on hosts without ROS, without registering fake ROS modules.
+        from types import SimpleNamespace
+        msg = SimpleNamespace(header=SimpleNamespace(stamp=SimpleNamespace()))
     msg.header.frame_id = 'laser'
     msg.header.stamp.sec = 123
     msg.header.stamp.nanosec = 456

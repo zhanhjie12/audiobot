@@ -732,7 +732,7 @@ class RosRobot(Node):
             if not found:
                 return {"status": "not_found", "turned_deg": math.degrees(turned),
                         "direction": "clockwise" if direction < 0 else "counterclockwise"}
-            return self._photo_after_stop(target, start, turned, direction_name, found["stamp"])
+            return self._photo_after_stop(target, start, turned, diagnostics["direction"], found["stamp"])
         except Exception as error:
             self._fail(error)
             return {"status": "failed", "reason": str(error), "search": diagnostics}
@@ -745,7 +745,7 @@ class RosRobot(Node):
         pos = self._odom.pose.pose.position
         return self._photo_after_stop(target, (pos.x, pos.y), 0., "stationary", None)
 
-    def _photo_after_stop(self, target, start, turned, direction_name, trigger_stamp):
+    def _photo_after_stop(self, target, start, turned, direction, trigger_stamp):
         try:
             stopped_at = self.get_clock().now().nanoseconds / 1e9
             photo_deadline = time.monotonic() + min(5, self.real.get("search_photo_timeout_s", 3))
@@ -768,7 +768,7 @@ class RosRobot(Node):
                     return {"status": "found", "snap": photo, "detection": observation["detection"],
                             "source_stamp": observation["stamp"], "trigger_stamp": trigger_stamp,
                             "turned_deg": math.degrees(turned),
-                            "direction": "clockwise" if direction < 0 else "counterclockwise"}
+                            "direction": direction}
                 time.sleep(.05)
             reason = "停车后未在新画面中确认杯子，未保存杯子照片"
             if (self._visual_sample() is not None and self.latest_jpeg()
@@ -799,12 +799,14 @@ class RosRobot(Node):
                    and d["conf"] >= self.cfg["brain"]["detector_min_conf"]]
         if not matches:
             return None
-        return {"stamp": sample[0], "jpg": sample[2], "detection": dict(max(matches, key=lambda d: d["conf"]))}
+        return {"stamp": sample[0], "jpg": sample[2], "detections": sample[3],
+                "detection": dict(max(matches, key=lambda d: d["conf"]))}
 
     def _save_visual_snapshot(self, target, observation):
         fname = f"{time.time_ns()}_{uuid.uuid4().hex[:6]}_{target}.jpg"
         (Path(self.snapshot_dir) / fname).write_bytes(observation["jpg"])
-        self._captures[fname] = [{**observation["detection"], "source_stamp": observation["stamp"]}]
+        self._captures[fname] = [{**d, "source_stamp": observation["stamp"]}
+                                 for d in observation["detections"]]
         if len(self._captures) > 100:
             del self._captures[next(iter(self._captures))]
         return fname
@@ -820,7 +822,7 @@ class RosRobot(Node):
         if previous is not None and stamp <= previous[0]:
             return
         image = min(list(self._images), key=lambda item: abs(item[0] - stamp), default=None)
-        if image is None or abs(image[0] - stamp) > .01:
+        if image is None or image[0] != stamp:
             return
         import cv2
         import numpy as np
@@ -840,7 +842,7 @@ class RosRobot(Node):
                 not 0 <= conf <= 1 or w <= 0 or h <= 0 or
                 cx-w/2 < 0 or cy-h/2 < 0 or cx+w/2 > width or cy+h/2 > height):
                 continue
-            item = {"cls": cls, "conf": conf, "bbox": {"cx": cx, "cy": cy, "w": w, "h": h}}
+            item = {"cls": cls, "conf": conf, "image_width": width, "bbox": {"cx": cx, "cy": cy, "w": w, "h": h}}
             if cls == "cup":
                 # Use the central crop in the same frame, separately on trigger and confirmation.
                 crop = frame[int(cy-h*.3):int(cy+h*.3), int(cx-w*.3):int(cx+w*.3)]
@@ -850,6 +852,11 @@ class RosRobot(Node):
                     item["red_fraction"] = float(red.mean())
                     if item["red_fraction"] >= .35:
                         item["color"] = "red"
+            for hit in getattr(self, "_dets", ()):
+                if (hit.get("source_stamp") == stamp and hit.get("center") == (cx, cy)
+                        and hit.get("cls") == cls and hit.get("conf") == conf):
+                    item.update({k: hit[k] for k in ("map_x", "map_y", "range", "bearing")})
+                    break
             detections.append(item)
         self._visual_frame = (stamp, time.monotonic(), image[1], tuple(detections))
 
@@ -864,8 +871,14 @@ class RosRobot(Node):
             return None
 
     def _on_det(self, msg):
-        self._on_visual_det(msg)
+        # Publish the complete same-stamp frame after optional scan fusion.
         self._dets = []
+        try:
+            self._project_detections(msg)
+        finally:
+            self._on_visual_det(msg)
+
+    def _project_detections(self, msg):
         if not self.real.get("vision_calibrated") or not self._fresh("image", self.real.get("image_timeout_s", 1)):
             return
         now = self.get_clock().now().nanoseconds / 1e9
@@ -873,7 +886,7 @@ class RosRobot(Node):
             return
         image = min(list(self._images), key=lambda item: abs(item[0] - self._stamp(msg)), default=None)
         scan = min(list(self._scans), key=lambda item: abs(self._stamp(item) - self._stamp(msg)), default=None)
-        if image is None or abs(image[0] - self._stamp(msg)) > .01 or scan is None or abs(self._stamp(scan) - self._stamp(msg)) > .15:
+        if image is None or image[0] != self._stamp(msg) or scan is None or abs(self._stamp(scan) - self._stamp(msg)) > .15:
             return
         k = self.real.get("camera_intrinsics", {})
         if not all(isinstance(k.get(n), (float, int)) and math.isfinite(k[n]) for n in ("fx", "fy", "cx", "cy")) or min(k["fx"], k["fy"]) <= 0:
@@ -917,6 +930,7 @@ class RosRobot(Node):
                     pos, orientation = map_tf.transform.translation, map_tf.transform.rotation
                     angle = yaw_from_quat(orientation) + match[1]
                     out.append({"cls": cls, "conf": conf, "bearing": match[1], "range": match[0],
+                                "source_stamp": self._stamp(msg), "center": (cx, cy),
                                 "map_x": pos.x + match[0] * math.cos(angle), "map_y": pos.y + match[0] * math.sin(angle)})
             self._dets = out
             self._received["detections"], self._stamps["detections"] = time.monotonic(), self._stamp(msg)
@@ -942,6 +956,21 @@ class RosRobot(Node):
             time.sleep(.05)
         raise FeedbackUnavailable("复拍未收到新帧，停止任务")
 
+    def capture_inspection(self):
+        """Bind the post-stop JPEG and detector output before waiting for the VLM."""
+        if not self.confirm_stopped() or not self._alive():
+            raise FeedbackUnavailable("巡检拍照前停车未确认")
+        after = self.get_clock().now().nanoseconds / 1e9
+        deadline = time.monotonic() + self.real.get("detection_timeout_s", 1) + 1
+        while time.monotonic() < deadline and self._alive():
+            self.zero()
+            sample = self._visual_sample()
+            if sample and sample[0] > after and self.latest_jpeg():
+                return self._save_visual_snapshot("inspection", {
+                    "stamp": sample[0], "jpg": sample[2], "detections": sample[3]})
+            time.sleep(.05)
+        raise FeedbackUnavailable("未收到停车后的同帧图片与检测结果")
+
     def capture(self, name):
         detections = self.detections()
         jpg = self._det_image if detections else self.latest_jpeg()
@@ -957,12 +986,14 @@ class RosRobot(Node):
     def snapshot_detections(self, snap):
         return list(self._captures.get(snap, []))
 
+    def vision_configured(self):
+        return bool(model_settings(self.cfg, "vlm").api_key)
+
     def vlm_report(self, snap, question):
         settings = model_settings(self.cfg, "vlm")
         key = settings.api_key
         path = Path(self.snapshot_dir) / Path(snap).name
-        out = {"objects": [{"name": d["cls"], "color": "unknown", "position": "center", "confidence": "detector"} for d in self.snapshot_detections(snap)],
-               "uncertain": [], "source": "detector_fallback"}
+        out = {"objects": [], "uncertain": ["无可用视觉模型或照片"], "source": "detector_fallback"}
         if key and path.is_file():
             try:
                 import urllib.request

@@ -49,7 +49,10 @@ def create_runtime(cfg, robot, mode="mock", root=ROOT, camera_preview=None, voic
     sio = SocketIO(app, async_mode="threading")
     state = {"mode": mode, "online": True, "attack_until": 0.0,
              "camera_source":"usb_preview" if camera_preview else ("simulated" if mode=="mock" else "ros")}
-    lease = OperatorLease(cfg["safety"].get("operator_timeout_s", .5))
+    # Old exhibition profiles may still request a two-second grace period.
+    lease = OperatorLease(min(.5, cfg["safety"].get("operator_timeout_s", .5)))
+    link_lock = threading.Lock()
+    link_offline = False
     stopped = threading.Event()
     runtime_dir = root / "runtime" / mode
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -201,6 +204,7 @@ def create_runtime(cfg, robot, mode="mock", root=ROOT, camera_preview=None, voic
     @sio.on("connect")
     def connect(auth=None):
         arena = dict(cfg["arena"])
+        arena["freeze_after_s"] = min(.7, cfg.get("exhibit", {}).get("freeze_after_s", .7))
         arena["search_direction"] = cfg.get("real", {}).get("search_direction", "counterclockwise")
         if arena.get("task_focus"):
             real = cfg.get("real", {})
@@ -218,7 +222,12 @@ def create_runtime(cfg, robot, mode="mock", root=ROOT, camera_preview=None, voic
 
     @sio.on("claim")
     def claim(_=None):
-        expire_control()
+        with link_lock:
+            return claim_locked()
+
+    def claim_locked():
+        nonlocal link_offline
+        expire_locked()
         if time.monotonic() < state["attack_until"]:
             return refused(request.sid, "network_simulation")
         if task_busy() and lease.owner != request.sid:
@@ -228,10 +237,19 @@ def create_runtime(cfg, robot, mode="mock", root=ROOT, camera_preview=None, voic
             robot.operator_alive()
         if not ok:
             return refused(request.sid, "spectator")
+        if link_offline:
+            chain.append("safe", "online", "控制端重新接入，保持锁停，需解除并提交新任务", "info",
+                         data={"monotonic_s": time.monotonic(), "estop": robot.estopped()})
+            link_offline = False
         return {"ok": True, "control": control_status(request.sid)}
 
     @sio.on("operator_heartbeat")
     def heartbeat(_=None):
+        with link_lock:
+            expire_locked()
+            return heartbeat_locked()
+
+    def heartbeat_locked():
         ok = time.monotonic() >= state["attack_until"] and lease.touch(request.sid, time.monotonic())
         if ok:
             if hasattr(robot, "operator_alive"):
@@ -239,19 +257,28 @@ def create_runtime(cfg, robot, mode="mock", root=ROOT, camera_preview=None, voic
         return {"ok": ok, "control": control_status(request.sid)}
 
     def lose_operator(reason):
-        nonlocal stop_generation
+        nonlocal stop_generation, link_offline
         stop_generation += 1
-        if voice:
-            voice.disable()
+        link_offline = True
+        lost_at = time.monotonic()
+        mission.cancel_pending()
         if hasattr(robot, "note_stop_reason"):
             try:
                 robot.note_stop_reason(reason,code="operator_stale")
             except Exception:
                 pass
         robot.set_estop(True)
-        chain.append("safe", "操作端失联", reason + "；取消旧任务并锁存停止，恢复连接后需重新解除/发任务", "fail")
+        chain.append("safe", "offline", reason + "；已请求锁停，恢复连接后需重新解除/发任务", "fail",
+                     data={"monotonic_s": lost_at, "last_seen_s": lease.last_seen,
+                           "stop_requested_s": time.monotonic(), "timeout_s": lease.timeout})
+        if voice:
+            voice.disable()
 
     def expire_control():
+        with link_lock:
+            expire_locked()
+
+    def expire_locked():
         old_owner = lease.owner
         if lease.expire(time.monotonic()):
             gap = lease.diagnostics(time.monotonic())["age_s"]
@@ -261,8 +288,9 @@ def create_runtime(cfg, robot, mode="mock", root=ROOT, camera_preview=None, voic
     @sio.on("disconnect")
     def disconnect(reason=None):
         app.logger.info("dashboard disconnect: %s", reason)
-        if lease.release(request.sid):
-            lose_operator("控制页面断开连接")
+        with link_lock:
+            if lease.release(request.sid):
+                lose_operator("控制页面断开连接")
 
     def owner():
         return lease.owns(request.sid, time.monotonic())
@@ -338,8 +366,11 @@ def create_runtime(cfg, robot, mode="mock", root=ROOT, camera_preview=None, voic
             return {"ok": False}
         kind = data.get("kind")
         if kind == "netdrop":
-            state["attack_until"] = time.monotonic() + 6
-            lose_operator("故障注入：停止操作端心跳与位姿/相机推送6秒")
+            with link_lock:
+                if not lease.release(request.sid):
+                    return {"ok": False}
+                state["attack_until"] = time.monotonic() + 6
+                lose_operator("故障注入：停止操作端心跳与位姿/相机推送6秒")
         elif kind == "halluc":
             robot.halluc_next = True
             chain.append("audit", "故障注入", "下一次汇报注入不存在的物体；不宣称这是模型自然出错", "warn")

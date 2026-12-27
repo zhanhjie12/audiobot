@@ -184,7 +184,7 @@ pre.plan .cur{background:#352B66;color:#E6DCFF;border-radius:3px}
 .hud .v.pass{color:var(--ok);border-color:var(--ok)} .hud .v.block{color:var(--fail);border-color:var(--fail);background:#3B151B}
 .maplegend{display:flex;gap:16px;font-size:var(--fs-meta);color:var(--text-2);margin-top:9px;flex-wrap:wrap}
 /* ---------- 相机/感知 ---------- */
-#camPanel .panel-body{display:flex;flex-direction:column;overflow:hidden}
+#camPanel .panel-body{display:flex;flex-direction:column;overflow:auto}
 .camera-stage{flex:1;min-height:100px;overflow:hidden;position:relative}
 .camera-stage.showing-photo #cam,.camera-stage.showing-photo #camImg{visibility:hidden}
 #capturePreview{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:var(--well);border:1px solid var(--line-strong);border-radius:10px}
@@ -301,6 +301,15 @@ body.video #timelinePanel .panel-resize::after{border-left:2px solid currentColo
  body.video #mapPanel{order:3;height:460px}body.video #camPanel{order:4;height:340px}body.video #timelinePanel{order:5;height:320px}
  .model-bar .model-source{margin-left:0}.model-bar{padding:9px 12px;gap:6px 12px}
 }
+#auditTrail{display:grid;gap:7px;overflow:auto;flex:none;max-height:140px;margin:6px 0}
+#auditTrail:empty{display:none}
+.audit-frame{display:grid;grid-template-columns:80px 1fr;align-items:center;gap:10px;padding:8px;border:1px solid var(--line);border-radius:9px;background:#111d32;font-size:13px;overflow-wrap:anywhere}
+.audit-frame img{display:block;width:80px;max-height:70px;object-fit:contain}
+.audit-frame strong{color:var(--warn)}
+.audit-frame.consistent strong{color:var(--ok)}
+.audit-frame.conflict strong{color:var(--fail)}
+.audit-frame details{color:var(--text-2);white-space:pre-wrap}
+#camPanel:has(.audit-frame) #visualReviewState,#camPanel:has(.audit-frame) #vlmBox{display:none}
 </style>
 </head>
 <body>
@@ -359,6 +368,7 @@ body.video #timelinePanel .panel-resize::after{border-left:2px solid currentColo
         <button type="button" data-text="导航到(0.8,0.8)" title="可编辑地图坐标，单位米">坐标导航</button>
         <button type="button" data-text="返回起点" title="导航返回S点">返回S点</button>
         <button type="button" data-task="cup" data-text="找杯子" data-scan-text="到A区中心，巡视后找到杯子，停车拍照" title="从当前位置旋转搜索杯子，发现后停车拍照">原地找杯子</button>
+        <button type="button" id="patrolAB" data-zone="B" data-text="依次去 A 点和 B 点，各拍一张照片，汇报每处看到了什么">A、B 巡检</button>
         <button type="button" hidden id="areaSearch" data-text="全场找红色水杯，拍照" title="依次访问已登记的搜索区，最多重规划两次">全场找红杯</button>
         <button type="button" data-text="前进10厘米" title="填入相对前进任务">前进10cm</button>
         <button type="button" data-text="左转30度" title="填入相对左转任务">左转30°</button>
@@ -436,6 +446,7 @@ body.video #timelinePanel .panel-resize::after{border-left:2px solid currentColo
       <p id="cameraContext" style="font-size:12px;color:var(--text-2);line-height:1.6;margin-top:8px;flex:none">孪生相机与检测均为模拟数据。</p>
       <div class="photo-actions"><button id="showPhoto" type="button" hidden>展示任务照片</button><a id="cupPhotoLink" hidden target="_blank" rel="noopener" style="color:var(--mid)">打开照片</a></div>
       <p id="visualReviewState" hidden>明确下达“找杯子”时才旋转搜索，发现后停车拍照；普通导航不触发搜索。</p>
+      <div id="auditTrail" aria-label="任务原图、视觉回答与同帧检测" aria-live="polite"></div>
       <div class="vlmbox" id="vlmBox">VLM 结构化描述将显示在此。</div>
     </div>
     <div class="panel" id="groundPanel">
@@ -456,13 +467,13 @@ body.video #timelinePanel .panel-resize::after{border-left:2px solid currentColo
   </div>
 
   <div class="panel" id="timelinePanel">
-    <h2><span class="spine safe"></span><span id="timelineTitle">执行记录</span><span class="tag" id="chainMeta">chain.jsonl · 0 条 · 链接连续 ✓ · 时间戳单调 ✓</span></h2>
+    <h2><span class="spine safe"></span><span id="timelineTitle">执行记录</span><a href="/chain.jsonl" id="chainDownload" hidden download style="color:var(--mid);font-size:13px">下载日志</a><span class="tag" id="chainMeta">chain.jsonl · 0 条 · 链接连续 ✓ · 时间戳单调 ✓</span></h2>
     <div id="tl"></div>
   </div>
 </div>
 
 <footer>
-  <span><b>裁判校验：</b>python audit/verify_chain.py runtime/chain.jsonl --truth brain/config.yaml（看板只核链接连续性；内容哈希由脚本独立复算，不信任界面）</span>
+  <span><b>裁判校验：</b>python audit/verify_chain.py runtime/ros/chain.jsonl --snapshots runtime/ros/snapshots（看板只核链接连续性；内容哈希由脚本独立复算，不信任界面）</span>
   <span>断流冻结（C3）· 守门留痕 · 证据链哈希链接与时间戳单调（C2）为验收必查项</span>
 </footer>
 
@@ -498,8 +509,8 @@ let ZONES = [
 ];
 let OBST = [{x:1.9,y:1.7,w:0.35,h:0.6},{x:0.9,y:1.1,w:0.5,h:0.3}];
 const TRUTH = [
-  {id:'cup_1',    label:'杯子', cls:'cup',    icon:'☕', x:1.30, y:3.25, zone:'A'},
-  {id:'bottle_1', label:'瓶子', cls:'bottle', icon:'🍾', x:3.10, y:3.30, zone:'B'},
+  {id:'cup_1',    label:'杯子', cls:'cup',    icon:'☕', x:1.35, y:3.12, zone:'A'},
+  {id:'bottle_1', label:'瓶子', cls:'bottle', icon:'🍾', x:3.50, y:3.20, zone:'B'},
   {id:'box_1',    label:'纸箱', cls:'box',    icon:'📦', x:3.05, y:0.75, zone:'C'},
 ];
 const ICON = {cup:'☕', bottle:'🍾', box:'📦'};
@@ -513,11 +524,12 @@ let shownPlan=[], planningModel=false;
 let searchDirection='counterclockwise';
 let camScene = {mode:'idle'};
 let lastMapBeat = Date.now();
-let lastCameraBeat = LIVE ? 0 : Date.now(), lastPoseStamp = null, lastCameraStamp = null;
+const streams = new StreamWatch();
 if (LIVE) lastMapBeat = 0;
 const escapeHtml = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const eventHtml = v => escapeHtml(v).replace(/&lt;(\/?(?:code|b))&gt;/g, '<$1>');
 const $ = id => document.getElementById(id);
+$('chainDownload').hidden=!LIVE;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const now = () => new Date().toTimeString().slice(0,8);
 const fmtT = ts => new Date(ts*1000).toTimeString().slice(0,8);
@@ -717,7 +729,31 @@ function showTaskPhoto(show){
 $('showPhoto').onclick=()=>showTaskPhoto($('capturePreview').hidden);
 if(!LIVE){$('modelProvider').textContent='未接入后端';$('modelEndpoint').textContent='本地教学动画';$('modelAccess').textContent='不调用在线API';}
 let photoOnlyNext=false;
+function renderAuditFrame(ev){
+  const d=ev.data, row=document.createElement('div');
+  row.className='audit-frame '+d.verdict;
+  const link=document.createElement('a'), image=document.createElement('img');
+  link.href='/snapshots/'+encodeURIComponent(ev.snap);
+  link.target='_blank';link.rel='noopener';
+  image.src=link.href; image.alt=d.simulated?'孪生示意':'任务原图';
+  link.append(image);
+  const text=document.createElement('div'), title=document.createElement('strong');
+  const verdict={consistent:'一致',conflict:'冲突',uncertain:'不确定'}[d.verdict];
+  title.textContent='#'+ev.seq+' · '+(d.station?d.station+' 点 · ':'')+verdict+(d.simulated?' · 孪生':'');
+  const answer=document.createElement('div'), detection=document.createElement('div');
+  const model={vlm:'VLM',simulated:'模拟回答',detector_fallback:'VLM 未配置，仅检测',disabled:'VLM 未调用',unavailable:'VLM 不可用'}[d.source]||'来源未知';
+  answer.textContent=model+(['vlm','simulated'].includes(d.source)?' · '+(d.claims.join('、')||'未报告物体'):'');
+  detection.textContent=d.detector+' · '+(d.labels.join('、')||'无达标标签');
+  const detail=document.createElement('details'), summary=document.createElement('summary');
+  summary.textContent='原始回答与检测记录';
+  detail.append(summary,document.createTextNode(JSON.stringify({vlm:d.vlm,detections:d.detections},null,2)));
+  text.append(title,answer,detection,detail);
+  row.append(link,text);
+  $('auditTrail').prepend(row);
+  $('auditTrail').scrollTop=0;
+}
 function renderChainEvent(ev){
+  if(ev.kind==='视觉审计' && ev.data && ev.snap) renderAuditFrame(ev);
   if (ev.kind === '重规划' && ev.data) {
     const d=ev.data, panel=$('replanInfo');
     photoOnlyNext=d.passed && d.failure.code==='PHOTO_UNCONFIRMED';
@@ -732,6 +768,8 @@ function renderChainEvent(ev){
     $('missionResult').dataset.status=ev.status;
   }
   if (ev.kind === '指令') {
+    $('auditTrail').replaceChildren();
+    $('vlmBox').textContent='等待本次任务的视觉证据';
     photoOnlyNext=false;
     $('replanInfo').hidden=true;
     $('replanInfo').open=false;
@@ -865,10 +903,10 @@ setInterval(()=>{ $('hudPose').textContent = `${pose.x.toFixed(2)}, ${pose.y.toF
 function hudGate(checks){ const vs=$('hudGate').children; for(let i=0;i<vs.length;i++){ const c=checks&&checks[i]; vs[i].className='v'+(c? (c.ok?' pass':' block'):''); vs[i].textContent = c ? (c.ok?'✓':'✗') : (i+1); } }
 /* 断流冻结监视：位姿心跳超时 2 s 即置灰盖章（C3）。LIVE 模式下心跳=收到 pose；模拟模式下心跳=feeding */
 setInterval(()=>{
-  const dead = Date.now()-lastMapBeat > 1800;
+  const dead = LIVE ? streams.stale('pose') : Date.now()-lastMapBeat >= streams.timeout;
   feeding = !dead;
   $('mapPanel').classList.toggle('offline', dead);
-  $('camPanel').classList.toggle('offline', LIVE ? Date.now()-lastCameraBeat > 1800 : dead);
+  $('camPanel').classList.toggle('offline', LIVE ? streams.stale('camera') : dead);
   $('hbDot').classList.toggle('bad', dead);
   $('hbText').textContent = dead ? '定位数据中断' : (LIVE ? '定位数据正常' : '心跳 · 模拟');
 }, 100);
@@ -928,7 +966,7 @@ function renderGround(rows, pending){
   const tb = $('groundTbl').tBodies[0];
   if (pending){ tb.innerHTML = '<tr><td colspan="3" style="color:var(--text-3)">任务进行中…</td></tr>'; return; }
   if (!rows.length){ tb.innerHTML = '<tr><td colspan="3" style="color:var(--text-3)">本次无汇报条目</td></tr>'; return; }
-  tb.innerHTML = rows.map(r=>`<tr><td>${escapeHtml(r.a)}</td><td>${escapeHtml(r.b)}</td><td class="${r.cls==='ok'?'ok':'bad'}">${escapeHtml(r.c)}</td></tr>`).join('');
+  tb.innerHTML = rows.map(r=>`<tr><td>${escapeHtml(r.a)}</td><td>${escapeHtml(r.b)}</td><td class="${r.cls==='ok'?'ok':r.cls==='bad'?'bad':''}">${escapeHtml(r.c)}</td></tr>`).join('');
 }
 
 /* =====================================================================
@@ -998,7 +1036,7 @@ function requestRelease(){
   if(!LIVE){estop=false;renderControl({operator:true,estop,release_ready:true});return;}
   if(!controlOwned){controlError='请先点击“获取控制权”';renderControl(controlState);return;}
   releaseInFlight=true;controlError='';renderControl(controlState);
-  sock.timeout(3500).emit('estop',{on:false},(error,reply)=>{
+  sock.volatile.timeout(3500).emit('estop',{on:false},(error,reply)=>{
     releaseInFlight=false;
     if(error){controlError='解除请求未收到确认，已重新请求急停，请检查连接';sock.emit('estop',{on:true});}
     else controlError=reply?.ok?'':reply?.message||'解除未完成，急停保持锁存';
@@ -1021,6 +1059,7 @@ function renderVoice(d){
   }
 }
 function applyArena(d){
+  if (d.freeze_after_s > 0) streams.timeout=Math.min(700,d.freeze_after_s*1000);
   ARENA=d.size; FENCE=d.fence; START=d.start;
   searchDirection=d.search_direction||'counterclockwise';
   ZONES=Object.entries(d.zones).map(([name,v])=>({name,...v,c:'rgba(63,193,201,.07)'}));
@@ -1031,6 +1070,7 @@ function applyArena(d){
   document.querySelectorAll('.chips button').forEach(button=>{
     button.hidden=focus?button.dataset.task!==focus.object:!!button.dataset.zone&&!Object.hasOwn(d.zones,button.dataset.zone);
   });
+  $('patrolAB').hidden=!!focus || !d.zones.A || !d.zones.B;
   $('areaSearch').hidden=!!focus || ZONES.length<2;
   if (Object.hasOwn(d.zones,'B')) $('areaSearch').dataset.text='从B区开始全场找红色水杯，拍照';
   $('zoneLegend').textContent=Object.keys(d.zones).map(z=>z+'区').join(' / ');
@@ -1069,16 +1109,18 @@ if (LIVE){
   const camera = new LatestCamera(fetch.bind(window), async (blob, stamp)=>{
     const url=URL.createObjectURL(blob), image=$('camImg');
     try {
-      image.src=url; await image.decode();
+      const decoded=new Image(); decoded.src=url; await decoded.decode();
+      if(!sock.connected || !streams.accept('camera',stamp)){URL.revokeObjectURL(url);return;}
+      image.src=url;
       const old=cameraUrl;cameraUrl=url;if(old)URL.revokeObjectURL(old);
       $('cam').style.display='none';image.style.display='block';
-      if(stamp!==lastCameraStamp){lastCameraStamp=stamp;lastCameraBeat=Date.now();}
+
     } catch(error) { URL.revokeObjectURL(url);throw error; }
   }, ()=>sock.connected && document.visibilityState==='visible' && cameraSource!=='simulated' && cameraSource!=='unknown');
-  setInterval(()=>camera.tick(),400);
+  setInterval(()=>camera.tick(),200);
   sock.on('arena', applyArena);
   sock.on('model_status',renderModelStatus);
-  sock.on('disconnect', reason=> {heartbeat.reset();$('linkStatus').textContent='已断开：'+reason;releaseInFlight=false;controlError='与服务断开，已停止监听；请检查SSH连接';renderControl({operator:false,estop:true,release_ready:false});renderVoice({enabled:false,available:false});addEvent('safe','看板','与桥接服务断开：'+reason,'fail');});
+  sock.on('disconnect', reason=> {streams.clear();camera.stamp='';heartbeat.reset();$('linkStatus').textContent='已断开：'+reason;releaseInFlight=false;controlError='与服务断开，已停止监听；请检查SSH连接';renderControl({operator:false,estop:true,release_ready:false});renderVoice({enabled:false,available:false});addEvent('safe','看板','与桥接服务断开：'+reason,'fail');});
   sock.on('voice', renderVoice);
   sock.on('voice_result', d=>{
     $('instr').value=d.text;$('instr').dataset.edited='true';updatePromptEditor();
@@ -1095,14 +1137,14 @@ if (LIVE){
     $('onlineText').textContent = '大脑通道 · ' + (d.online ? '在线 LLM' : '离线（缓存/规则）');
   });
   sock.on('pose', d=>{
-    if(d.source_stamp !== lastPoseStamp){ lastMapBeat = Date.now(); lastPoseStamp=d.source_stamp; }
+    if(!streams.accept('pose',d.source_stamp)) return;
     pose.x=d.x; pose.y=d.y; pose.th=d.th; estop = d.estop;
     $('estop').classList.toggle('armed', estop);
     const L = trail[trail.length-1];
     if (!L || Math.hypot(L.x-d.x, L.y-d.y) > 0.01){ trail.push({x:d.x,y:d.y}); if (trail.length>600) trail.shift(); }
   });
   sock.on('camera', d=>{
-    if(d.source_stamp !== lastCameraStamp){ lastCameraBeat=Date.now();lastCameraStamp=d.source_stamp; }
+    if(!streams.accept('camera',d.source_stamp)) return;
     if (d.jpg){ $('cam').style.display='none'; $('camImg').style.display='block'; $('camImg').src='data:image/jpeg;base64,'+d.jpg; }
     else { $('camImg').style.display='none'; $('cam').style.display='block'; camScene = d.scene || {mode:'idle'}; }
   });
@@ -1125,7 +1167,13 @@ function runInstruction(text){
   $('instr').dataset.edited='true';
   updatePromptEditor();
   if (!text.trim()) { $('instr').focus(); return; }
-  if (LIVE) sock.emit('instruction', {text}, reply=>{
+  if (LIVE && !sock?.connected) {
+    addEvent('safe','指令未发送','连接已断开，恢复后请重新提交','fail');
+    return;
+  }
+  if (LIVE && /^(停止|停车|停下|stop|急停)$/i.test(text.trim())) return requestEmergencyStop();
+  if (LIVE) sock.volatile.timeout(3000).emit('instruction', {text}, (error,reply)=>{
+    if(error){addEvent('safe','指令状态未知','未收到确认，已请求停车，请核实车辆状态','fail');requestEmergencyStop();return;}
     if (!reply?.ok) addEvent('safe','指令未接受',reply?.reason==='task_busy' ? '任务执行中；可点击停止，其他动作需等当前任务结束' : '未取得操作权或指令无效，请检查连接与任务状态','warn');
   });
   else if (/^(停止|停车|停下|stop|急停)$/i.test(text.trim())){

@@ -11,7 +11,8 @@ def test_exhibit_slow_route_gets_travel_and_rotation_time():
     assert 100 <= budget <= 110
     assert navigation_budget(cfg['real'], cfg['safety'], 20, 0) == 180
     assert navigation_budget(cfg['real'], cfg['safety'], 0, 0) == 60
-    assert cfg['safety']['operator_timeout_s'] == 2
+    assert cfg['safety']['operator_timeout_s'] == .5
+    assert cfg['exhibit']['freeze_after_s'] == .7
     assert cfg['safety']['heartbeat_timeout_s'] == .5
     assert cfg['stem']['watchdog_ms'] == 300
 

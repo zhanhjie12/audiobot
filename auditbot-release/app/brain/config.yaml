@@ -17,8 +17,9 @@ arena:
 
 # 场地真值表：裁判持有，用于赛后接地核对。真车场地铺好后以实测坐标覆盖。
 truth:
-  - {id: cup_1,    label: 杯子, cls: cup, color: red, x: 1.30, y: 3.25, zone: A}
-  - {id: bottle_1, label: 瓶子, cls: bottle, x: 3.10, y: 3.30, zone: B}
+  # 孪生摆放在各巡检点 +X 朝向的视野内。实车需按当日场地重新测量。
+  - {id: cup_1,    label: 杯子, cls: cup, color: red, x: 1.35, y: 3.12, zone: A}
+  - {id: bottle_1, label: 瓶子, cls: bottle, x: 3.50, y: 3.20, zone: B}
   - {id: box_1,    label: 纸箱, cls: box,    x: 3.05, y: 0.75, zone: C}
 
 # 守门层（确定性，不依赖模型）
@@ -92,7 +93,7 @@ brain:
   llm_key_file: ../secrets/deepseek.key   # 纯密钥文件，权限600；不写入本配置
   llm_timeout_s: 20
   llm_max_tokens: 1024
-  # VLM默认继承同一provider/model/key；只有执行capture_report才发送照片。
+  # VLM默认继承同一provider/model/key；在线巡检及全场搜索审计会发送任务照片。
   vlm_timeout_s: 25
   vlm_max_tokens: 1024
   temperature: 0
@@ -102,6 +103,6 @@ brain:
 
 # 展示
 exhibit:
-  freeze_after_s: 2.0                     # 看板断流冻结阈值（C3）
+  freeze_after_s: 0.7                     # 看板断流冻结阈值（C3）
   chain_path: runtime/chain.jsonl
   snapshot_dir: runtime/snapshots

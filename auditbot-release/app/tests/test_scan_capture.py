@@ -295,3 +295,20 @@ def test_no_cup_mission_reports_not_found_without_a_success_photo(monkeypatch, t
     assert "一圈未找到杯子" in events[-1]["msg"]
     assert not any(e["kind"] == "杯子照片" or "任务完成" in e["msg"] for e in events)
     assert robot.estopped() and not list(Path(robot.snapshot_dir).iterdir())
+
+
+def test_station_capture_requires_new_matched_frame_after_stop(monkeypatch, tmp_path):
+    robot, state, commands = search_robot(monkeypatch, tmp_path, target_angle=0.)
+    snap = robot.capture_inspection()
+    hits = robot.snapshot_detections(snap)
+    assert hits[0]["source_stamp"] > 10.
+    assert (tmp_path / snap).read_bytes() == ("frame@" + str(hits[0]["source_stamp"])).encode()
+    assert not any(commands)
+
+
+def test_station_rejects_unconfirmed_stop(monkeypatch, tmp_path):
+    robot, _, _ = search_robot(monkeypatch, tmp_path)
+    robot.confirm_stopped = lambda: False
+    with pytest.raises(RuntimeError, match="停车未确认"):
+        robot.capture_inspection()
+    assert not list(tmp_path.iterdir())

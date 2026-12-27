@@ -1,9 +1,27 @@
 const assert=require('node:assert/strict');
 const vm=require('node:vm'),fs=require('node:fs');
 const context=vm.createContext({AbortController,setTimeout,clearTimeout,performance});
-vm.runInContext(fs.readFileSync('dashboard/live_link.js','utf8')+'\nthis.types={SingleHeartbeat,LatestCamera,mergeStopStatus};',context);
-const {SingleHeartbeat,LatestCamera,mergeStopStatus}=context.types;
+vm.runInContext(fs.readFileSync('dashboard/live_link.js','utf8')+'\nthis.types={SingleHeartbeat,LatestCamera,mergeStopStatus,StreamWatch};',context);
+const {SingleHeartbeat,LatestCamera,mergeStopStatus,StreamWatch}=context.types;
 (async()=>{
+  let now=0;
+  const streams=new StreamWatch(()=>now);
+  assert.equal(streams.stale('pose'),true);
+  assert.equal(streams.accept('pose',1),true);
+  assert.equal(streams.accept('camera',5),true);
+  now=699;
+  assert.equal(streams.stale('camera'),false);
+  assert.equal(streams.accept('camera',5),false);
+  assert.equal(streams.accept('camera',4),false);
+  assert.equal(streams.accept('camera',null),false);
+  assert.equal(streams.accept('pose',2),true);
+  now=700;
+  assert.equal(streams.stale('pose'),false);
+  assert.equal(streams.stale('camera'),true);
+  streams.clear();
+  assert.equal(streams.stale('pose'),true);
+  assert.equal(streams.accept('camera',2),true);
+  assert.equal(streams.stale('camera'),false);
   const control={operator:true,busy:true,reason:'task_busy',release_ready:false};
   const stop={estop:true,reason:'amcl_covariance',release_ready:true,current_diagnostic:{summary:'AMCL不确定性过大'}};
   const merged=mergeStopStatus(control,stop);
@@ -22,6 +40,8 @@ const {SingleHeartbeat,LatestCamera,mergeStopStatus}=context.types;
   clock=10;callbacks.shift()(null,{control:{operator:true}});
   assert.match(message,/10ms.*WebSocket/);assert.equal(renders,1);
   heartbeat.tick();callbacks.shift()(new Error('timeout'));assert.match(message,/超时/);
+  heartbeat.tick();assert.equal(sends,2); // no lease renewal during downlink loss
+  clock+=600;
   heartbeat.tick();const old=callbacks.shift();heartbeat.reset();heartbeat.tick();
   old(null,{control:{operator:true}});assert.equal(renders,1);assert.equal(heartbeat.pending,true);
   callbacks.shift()(null,{control:{operator:false}});assert.equal(renders,2);
