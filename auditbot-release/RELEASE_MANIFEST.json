@@ -1,6 +1,6 @@
 {
   "release_date": "2026-12-09",
-  "source_files": 219,
+  "source_files": 222,
   "sha256": {
     ".env.example": "7aa14cfafa2a92253ea066262cfcfa7ccb4fe27e9c284b1af396d9f5232e6b39",
     ".gitignore": "954023b232915d9d3a29edeb71c794b9011c3f78b117d3fd9a9542b5a0f8e2e8",
@@ -108,6 +108,9 @@
     "docs/INSTALL.md": "bb85f77821230dd483a9fd47448484b84c4d8017e92f262353b619baaa471c97",
     "docs/RELEASE_NOTES.md": "d642c0ae75025cbbff5fbf36dcc7f73cf6a436dc58b701bc51b295c4e9c94797",
     "docs/VALIDATION.md": "83515cc380f71f461214b5e6068c3bbb27e2c4027c717f27a1e9e41de61dbd94",
+    "field-test/preflight.py": "7b7cf90065e67cabe3fab26f4e599fe73ffc0437b8da613c5f53caf1bbda12a3",
+    "field-test/README.md": "e62e8be70cae5b3d11680d46d849d4e1e7e88f41d233ccf84f4a3c897338962b",
+    "field-test/实车测试记录.csv": "817b47492d9d2e9c441e6c8205c8a0ec48fb3428794f3f1b7efdbcabb5dec4d8",
     "firmware/esp32s3/app-colcon.meta": "c7e23af55edc5dd2c31c83fad0dd4203f89fd8936cb98522d93c2ff26d8f298c",
     "firmware/esp32s3/CMakeLists.txt": "a6d2638dd08bbd54ccd87cb60a39712e95446c361d6576c3bb32b1b20fbd635f",
     "firmware/esp32s3/docs/motor_diagnosis.md": "a4b938f3f1e8cbd4c324ffe1009f5b1b624e57799218b2e51a255473aec791f5",
@@ -152,7 +155,7 @@
     "models/README.md": "93189c050af4db5bc342e6953fda110c4b65c8d229ba606925a335ea13721f43",
     "models/vosk-model-small-cn-0.22.provenance.json": "6f95d8b2fdfd131f1256423eca161c413e5e6665788858c10c711dbf7310afeb",
     "models/yolo11n.provenance.json": "7777f966deaa01e005c450b388ad0926e9324c8dfb1e194c59cde8fa81c3ebee",
-    "README.md": "0d9c6398d978533968e618c66257f3a44564f520f0dd192fa7eeb048a63af7e1",
+    "README.md": "44c05b017dc98e252a4c2596faf54d76d31006a63d8acb5f2e4ec82e6328d2ab",
     "requirements-dev.txt": "cf35a1c8010d1e4106b875501c12b7f982e25f092c3ae44a2d149e953a04e0f9",
     "requirements-robot.txt": "564b2d475f70d78c01fcc823b707236c4da1ea78d723cb92eae5a8177a7b86ac",
     "requirements.txt": "e5f2eb265cd207ec503c186b47f6b5bfd0ef8b52a5831ef1bdd7103cf65e326f",

@@ -1,5 +1,25 @@
 # AuditBot · 室内巡检与寻物机器人
 
+## 实车联调先看这里
+
+**环境**　树莓派 Ubuntu、Python 3.12、ROS 2 Jazzy、Nav2、AMCL、vision_msgs、已构建的 `ros2_ws` 和 micro-ROS Agent。车上需要 ESP32-S3 配套固件、编码器、IMU、STL-19P 雷达、USB 相机和可用急停。另备实测地图、检测权重、支持图片的 VLM 与真实电量话题。下方启动方式还需 Vosk 中文模型。详见[环境清单与从零安装](auditbot-release/field-test/README.md#1-环境清单)。
+
+**第一次接车，先做离线检查。** 已有车端工程先备份现场配置、地图和服务路径。新副本可以这样拉取，预检只需 Git、Python 3.12 和 PyYAML。Git 已包含展开的联调包，也可[单独下载联调包 ZIP](tools/auditbot-field-test.zip)，在已有的新版 `auditbot-release/` 下解压得到 `field-test/`。ZIP 只含预检脚本、手册和空白记录表。
+
+```bash
+git clone --single-branch -b feat/bounded-replanning https://github.com/zhanhjie12/audiobot.git audiobot-final
+cd audiobot-final/auditbot-release
+python3 field-test/preflight.py --voice
+```
+
+仓库示例场地约 2 m，只有 A 区。缺 B 点时巡检会整条拒绝。**先核对实际场地、设备和模型，再启动实车。** 已部署机器从 [更新已有副本](auditbot-release/field-test/README.md#2-拉取与预检) 开始。
+
+1. 在 `auditbot-release/` 按[场地配置与启动](auditbot-release/field-test/README.md#3-场地配置与启动)准备，执行 `bash app/launch/run_car.sh --check`。通过后确认没有旧服务运行，再在现场看护下执行 `bash app/launch/run_car.sh --voice`。
+2. [通过 SSH 打开看板并初始化定位](auditbot-release/field-test/README.md#4-连接看板和初始化定位)。实车必须与配置的 S 点、朝向相符才能使用 `--at-s`。保持急停，先核对定位和底盘。
+3. [先测停止与断联，再测三条原句](auditbot-release/field-test/README.md#5-分项测试与连续演示)。将结果写入[实车测试记录 CSV](auditbot-release/field-test/实车测试记录.csv)，按[日志与排错说明](auditbot-release/field-test/README.md#6-留证和排错)反馈第一处失败。
+
+实车联调使用 `auditbot-release/` 下的 Jazzy 工程。下文的数字孪生、Edge 和早期课程仿真有独立入口。
+
 > **“去 A 区找杯子，找到后停车拍照。”**
 
 AuditBot 把这句话拆成导航和搜索两步。树莓派检查目标区域、规划路线并处理相机画面，ESP32-S3 负责四轮速度闭环和停车保护。**如果小车停稳后看不到杯子，任务会报告未确认，不会把旋转时的旧画面当作成功照片。**
