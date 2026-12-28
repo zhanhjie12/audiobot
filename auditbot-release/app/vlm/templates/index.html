@@ -27,12 +27,17 @@
       <div class="bar"><h2 id="title">输入画面</h2><span id="source"></span></div>
       <div id="stage">
         <img id="photo" alt="待分析的实车画面" hidden>
+        <canvas id="boxes" aria-hidden="true"></canvas>
         <div id="empty">选择一张图片，或将它拖到这里<br><small>JPEG、PNG、WebP · 最大 8 MB</small></div>
         <span id="dimensions" hidden></span>
       </div>
       <div class="film" id="film" aria-label="实车帧列表"></div>
       <div class="ask">
-        <label for="question">向视觉模型提问</label>
+        <select id="mode" aria-label="分析方式">
+          <option value="scene">画面问答</option>
+          <option value="grounding">开放词汇定位</option>
+        </select>
+        <label for="question" id="prompt">向视觉模型提问</label>
         <textarea id="question" maxlength="400" rows="2" spellcheck="false"></textarea>
         <div class="runrow"><small id="note">正在读取模型信息</small><button id="run" disabled>开始分析　→</button></div>
       </div>

@@ -427,3 +427,64 @@ def test_all_stations_checked_once_then_stop(rig):
     assert rig.actions() == ["replan", "replan", "not_found"]
     assert len(set(rig.visits)) == 3 and rig.robot.estopped()
     assert rig.m.recovery.attempts == 2
+
+
+LOCATE = "视觉定位：原地找「机器人小车」，拍照复核"
+
+
+def enable_query(rig):
+    observer = rig.m.visual_observer
+    observer.for_query = lambda phrase: observer
+    observe = observer.observe
+
+    def locate(path):
+        out = observe(path)
+        for obj in out["objects"]:
+            obj.update(box=[100, 100, 200, 200], appearance=[99]*27)
+        out["calls"] = 2 if out["objects"] else 1
+        return out
+    observer.observe = locate
+
+
+@pytest.mark.parametrize("bad", [
+    LOCATE+"然后前进", LOCATE.replace("原地", "去Z点"), LOCATE.replace("小车", "小车，后退"),
+    LOCATE.replace("」，", "」#I8-1，"), LOCATE.replace("原地", "去A和B").replace("」，", "」#I1-1，"),
+])
+def test_grounding_invalid_or_unknown_id(rig, bad):
+    enable_query(rig)
+    assert not rig.run(bad)
+    assert not rig.stamps and not rig.visits
+
+
+def test_open_candidate_never_enters_confirmed_report(rig):
+    enable_query(rig)
+    rig.frame("", "机器人小车")
+    rig.frame("", "机器人小车")
+    assert rig.run(LOCATE)
+    assert rig.actions() == ["verify", "localized"]
+    assert rig.m.vlm_calls == 4 and not rig.m.visual.confirmed
+    payload = next(e["data"] for e in rig.events if e["kind"] == "汇报")
+    assert not payload["report"] and not payload["rejected"][0]["confirmed"]
+    entry = rig.m.memory.snapshot()[0]
+    assert entry["status"] == "candidate"
+    assert not rig.m.memory.snapshot(entry["observed_at"]+301)
+    assert not rig.m.memory.instances_for(entry["target"], "A")
+    assert not rig.m.memory.instances_for("loc:小车", "原地")
+    assert not rig.m.memory.instances_for(entry["target"], "原地", (100., 100., 0.))
+
+
+def test_open_query_replans_within_authorized_route(rig):
+    enable_query(rig)
+    rig.frame("")
+    rig.frame("", "机器人小车")
+    rig.frame("", "机器人小车")
+    assert rig.run(LOCATE.replace("原地", "自主在A点、B点"))
+    assert rig.actions() == ["replan", "verify", "localized"]
+    assert len(set(rig.visits)) == 2 and rig.m.vlm_calls == 5
+
+
+def test_open_budget_block(rig):
+    enable_query(rig)
+    rig.cfg["brain"]["vlm_max_calls"] = 3
+    assert not rig.run(LOCATE.replace("原地", "去A点"))
+    assert not rig.visits and not rig.stamps

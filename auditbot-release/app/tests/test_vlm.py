@@ -34,6 +34,27 @@ def mock_endpoint(monkeypatch, function):
     monkeypatch.setenv("VLM_FORMAT", "json_schema")
 
 
+@pytest.mark.parametrize("visible", [True, False])
+def test_grounding_endpoint(tmp_path, monkeypatch, visible):
+    calls = []
+    def call(req, timeout):
+        schema = json.loads(req.data)["response_format"]["json_schema"]
+        calls.append(schema["name"])
+        if schema["name"] == "presence":
+            return response({"visible": visible})
+        return response([{"label": "水壶", "bbox_2d": [0, 10, 250, 800]}])
+    mock_endpoint(monkeypatch, call)
+    client = server.create_app(tmp_path, CFG).test_client()
+    r = client.post("/api/analyze", headers=HEADERS, data={
+        "image": (io.BytesIO(photo()), "test.png"), "question": "水壶", "mode": "grounding"})
+    assert r.status_code == 200 and r.json["mode"] == "grounding"
+    assert calls == (["presence", "ground"] if visible else ["presence"])
+    objects = r.json["result"]["objects"]
+    assert len(objects) == int(visible)
+    if visible:
+        assert objects[0]["position"] == "left" and len(objects[0]["appearance"]) == 27
+
+
 def test_defaults_never_inherit_secrets(monkeypatch):
     for name in ("VLM_MODEL", "VLM_BASE_URL", "VLM_API_KEY", "VLM_API_KEY_FILE"):
         monkeypatch.delenv(name, raising=False)

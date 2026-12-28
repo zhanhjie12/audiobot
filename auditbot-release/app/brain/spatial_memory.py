@@ -7,6 +7,7 @@ import threading
 import time
 
 from .inspection import target_location
+from .instances import same_view
 
 
 def scene_id(cfg, simulated):
@@ -47,6 +48,8 @@ class SpatialMemory:
             return
         if d["action"] == "confirmed" and d.get("candidate_seq"):
             status = "confirmed"
+        elif d["action"] == "localized" and d.get("candidate_seq"):
+            status = "candidate"
         elif d["action"] in ("advance", "not_found", "replan"):
             status = "not_seen"
         else:
@@ -69,12 +72,25 @@ class SpatialMemory:
                 active.append({**r, "expires_at": r["observed_at"] + ttl})
         return sorted(active, key=lambda r: -r["observed_at"])
 
+    def instances_for(self, target, station, pose=None):
+        for entry in self.snapshot():
+            if entry["station"] != station or entry["target"] != target:
+                continue
+            if pose is not None and not same_view(entry["observer_xy"], entry.get("observer_yaw"), pose):
+                return []
+            return [dict(obj, audit_seq=entry["audit_seq"]) for obj in entry.get("instances", [])]
+        return []
+
     def evidence(self, decision, audit):
         target = decision["target"]
         record = {"scene": self.scope, "observer_xy": list(decision["pose"])}
-        if decision["action"] != "confirmed":
+        if decision["action"] not in ("confirmed", "localized"):
             return record
         record["candidate_sha256"] = decision["candidate_sha256"]
+        if decision.get("instances"):
+            record["observer_yaw"] = decision["yaw"]
+            record["instances"] = decision["instances"]
+            return record
         objects = [o for o in audit["vlm"]["objects"] if o["name"].strip().lower() == target]
         if len(objects) == 1:
             record.update(color=objects[0].get("color"), image_side=objects[0].get("position"))
@@ -101,7 +117,7 @@ class SpatialMemory:
             options.append({"station": name, "evidence": r.get("status", "unknown"),
                             "distance_m": round(distance, 3), "audit_seq": r.get("audit_seq"),
                             "observed_at": r.get("observed_at", 0)})
-        priority = {"confirmed": 0, "unknown": 1, "not_seen": 2}
+        priority = {"confirmed": 0, "candidate": 1, "unknown": 2, "not_seen": 3}
         options.sort(key=lambda o: (priority[o["evidence"]],
                                     -o["observed_at"] if o["evidence"] == "confirmed" else 0,
                                     o["distance_m"]))

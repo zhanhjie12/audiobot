@@ -1,6 +1,7 @@
 """Task inference uses only the configured loopback VLM, never a planner credential."""
 import json
 import io
+import os
 import time
 from urllib import request
 
@@ -12,12 +13,20 @@ from .core import DEFAULT_QUESTION, NoRedirect, infer, local, prepare
 class LocalObserver:
     question = DEFAULT_QUESTION
 
-    def __init__(self, cfg):
+    def __init__(self, cfg, phrase=None):
         if not local(cfg.base_url):
             raise ValueError("视觉寻物只允许本机模型接口")
         self.cfg = cfg
+        self.phrase = phrase
+        if phrase:
+            self.question = phrase
+
+    def for_query(self, phrase):
+        return LocalObserver(self.cfg, phrase)
 
     def preflight(self):
+        if self.phrase and os.getenv("VLM_FORMAT", "json_schema") != "json_schema":
+            raise ValueError("目标定位需要 VLM_FORMAT=json_schema")
         headers = {}
         if self.cfg.api_key:
             headers["Authorization"] = "Bearer " + self.cfg.api_key
@@ -30,7 +39,11 @@ class LocalObserver:
 
     def observe(self, source):
         raw = source if isinstance(source, bytes) else source.read_bytes()
-        record = infer(self.cfg, prepare(raw), self.question)
+        if self.phrase:
+            from .grounding import locate
+            record = locate(self.cfg, prepare(raw), self.phrase)
+        else:
+            record = infer(self.cfg, prepare(raw), self.question)
         result = record.pop("result")
         return {**result, **record, "source": "vlm"}
 

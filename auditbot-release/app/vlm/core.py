@@ -107,7 +107,7 @@ class NoRedirect(request.HTTPRedirectHandler):
         return None
 
 
-def infer(cfg, jpeg, question):
+def request_json(cfg, jpeg, question, *, schema, system, validator, name):
     if not valid_text(question, 400):
         raise ValueError("问题应为 1 至 400 个字符")
     fmt = os.getenv("VLM_FORMAT", "json_schema")
@@ -115,13 +115,16 @@ def infer(cfg, jpeg, question):
         raise ValueError("VLM_FORMAT 仅支持 json_schema 或 json_object")
     response_format = {"type": fmt}
     if fmt == "json_schema":
-        response_format["json_schema"] = {"name": "scene", "strict": True, "schema": SCHEMA}
+        response_format["json_schema"] = {"name": name, "strict": True, "schema": schema}
+    elif schema["type"] == "array":
+        raise ValueError("目标定位需要 VLM_FORMAT=json_schema")
     encoded = base64.b64encode(jpeg).decode("ascii")
     body = {**cfg.request_options(), "model": cfg.model, "temperature": 0, "response_format": response_format,
-            "messages": [{"role": "system", "content": SYSTEM},
-                         {"role": "user", "content": [
+            "messages": [{"role": "user", "content": [
                              {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + encoded}},
                              {"type": "text", "text": question}]}]}
+    if system:
+        body["messages"].insert(0, {"role": "system", "content": system})
     headers = {"Content-Type": "application/json"}
     if cfg.api_key:
         headers["Authorization"] = "Bearer " + cfg.api_key
@@ -136,7 +139,7 @@ def infer(cfg, jpeg, question):
         choice = result["choices"][0]
         if choice["finish_reason"] != "stop":
             raise ModelError("模型输出未正常结束，请重新分析")
-        parsed = check_result(json.loads(choice["message"]["content"]))
+        parsed = validator(json.loads(choice["message"]["content"]))
     except error.HTTPError as exc:
         raise ModelError(f"视觉服务返回 HTTP {exc.code}，请检查模型、授权及 JSON 格式设置") from exc
     except (OSError, HTTPException) as exc:
@@ -147,3 +150,7 @@ def infer(cfg, jpeg, question):
             "image_sha256": hashlib.sha256(jpeg).hexdigest(),
             "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "latency_ms": round((time.monotonic() - started) * 1000), "result": parsed}
+
+
+def infer(cfg, jpeg, question):
+    return request_json(cfg, jpeg, question, schema=SCHEMA, system=SYSTEM, validator=check_result, name="scene")

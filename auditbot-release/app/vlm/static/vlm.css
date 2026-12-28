@@ -26,6 +26,9 @@ h2{font-size:17px}
 #source{flex-shrink:0}
 #stage{position:relative;background:#10212b;color:#cfdddd;aspect-ratio:16/9;display:grid;place-items:center;border-radius:10px;overflow:hidden;text-align:center}
 #photo{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#boxes{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#mode{border:1px solid #91b5b2;padding:6px 10px;color:#095f59;background:white;border-radius:8px;font:inherit;margin:0 10px 8px 0}
+#objects{overflow-wrap:anywhere}
 #stage small{color:#aac4c9}
 #dimensions{position:absolute;right:10px;bottom:10px;background:#071823b8;color:white;font:12px Consolas,monospace;padding:4px 7px;border-radius:5px}
 .film{display:flex;gap:9px;margin-top:14px;overflow:auto;padding:3px}

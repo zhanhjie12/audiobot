@@ -842,7 +842,8 @@ class RosRobot(Node):
                 not 0 <= conf <= 1 or w <= 0 or h <= 0 or
                 cx-w/2 < 0 or cy-h/2 < 0 or cx+w/2 > width or cy+h/2 > height):
                 continue
-            item = {"cls": cls, "conf": conf, "image_width": width, "bbox": {"cx": cx, "cy": cy, "w": w, "h": h}}
+            item = {"cls": cls, "conf": conf, "image_width": width, "image_height": height,
+                    "bbox": {"cx": cx, "cy": cy, "w": w, "h": h}}
             if cls == "cup":
                 # Use the central crop in the same frame, separately on trigger and confirmation.
                 crop = frame[int(cy-h*.3):int(cy+h*.3), int(cx-w*.3):int(cx+w*.3)]

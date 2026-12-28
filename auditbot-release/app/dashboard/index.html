@@ -376,6 +376,7 @@ body.video #timelinePanel .panel-resize::after{border-left:2px solid currentColo
         <button type="button" data-task="cup" data-text="找杯子" data-scan-text="到A区中心，巡视后找到杯子，停车拍照" title="从当前位置旋转搜索杯子，发现后停车拍照">原地找杯子</button>
         <button type="button" id="patrolAB" data-zone="B" data-text="依次去 A 点和 B 点，各拍一张照片，汇报每处看到了什么">A、B 巡检</button>
         <button type="button" hidden id="visualHere" data-text="视觉寻物：原地找杯子，拍照复核">原地双帧复核</button>
+        <button type="button" hidden id="visualLocate" data-text="视觉定位：原地找「瓶子」，拍照复核">按描述定位</button>
         <button type="button" hidden id="visualAB" data-text="视觉寻物：去A点和B点找瓶子，拍照复核">A、B 视觉寻瓶</button>
         <button type="button" hidden id="visualAuto" title="只在按钮列出的授权点内调整顺序，找到后须重新拍照">自主寻瓶</button>
         <button type="button" hidden id="areaSearch" data-text="全场找红色水杯，拍照" title="依次访问已登记的搜索区，最多重规划两次">全场找红杯</button>
@@ -753,7 +754,7 @@ function renderAuditFrame(ev){
   image.src=link.href; image.alt=d.simulated?'孪生示意':'任务原图';
   link.append(image);
   const text=document.createElement('div'), title=document.createElement('strong');
-  const verdict={consistent:'一致',conflict:'冲突',uncertain:'不确定'}[d.verdict];
+  const verdict={consistent:'一致',conflict:'冲突',uncertain:'不确定',candidate:'仅模型观察'}[d.verdict];
   title.textContent='#'+ev.seq+' · '+(d.station?d.station+' 点 · ':'')+verdict+(d.simulated?' · 孪生':'');
   const answer=document.createElement('div'), detection=document.createElement('div');
   const model={vlm:'VLM',simulated:'模拟回答',detector_fallback:'VLM 未配置，仅检测',disabled:'VLM 未调用',unavailable:'VLM 不可用'}[d.source]||'来源未知';
@@ -779,10 +780,23 @@ function renderMemory(){
     a.target='_blank';a.rel='noopener';
     const pos=r.estimated_target_xy?' · 目标估计 ('+r.estimated_target_xy.join(', ')+') m':
       ' · 观察点 ('+r.observer_xy.map(x=>x.toFixed(2)).join(', ')+') m';
-    const label=r.target==='cup'?'杯子':'瓶子';
-    a.textContent=r.station+' · '+label+' · '+(r.status==='confirmed'?'双帧确认':'本帧未见')+
+    const label=r.target.startsWith('loc:')?r.target.slice(4):r.target==='cup'?'杯子':'瓶子';
+    const state={confirmed:'双帧确认',candidate:'仅候选',not_seen:'本帧未见'}[r.status];
+    a.textContent=r.station+' · '+label+' · '+state+
       ' · '+new Date(r.observed_at*1000).toLocaleTimeString()+' #'+r.audit_seq+pos;
     list.append(a);
+    for(const obj of r.instances||[]){
+      const item=document.createElement('div');
+      const side={left:'左侧',center:'中间',right:'右侧'}[obj.position];
+      item.textContent='#'+obj.id+' · '+side+' · 框 ['+obj.box.join(', ')+']';
+      const recall=document.createElement('button');
+      recall.type='button';
+      recall.textContent='填入复查任务';
+      const route=r.station==='原地'?'原地':'去'+r.station+'点';
+      recall.onclick=()=>fillInstruction('视觉定位：'+route+'找「'+obj.name+'」#'+obj.id+'，拍照复核');
+      item.append(' ',recall);
+      list.append(item);
+    }
   }
 }
 setInterval(()=>{if(memoryEntries.some(r=>r.until<=performance.now()))renderMemory();},1000);
@@ -1133,6 +1147,7 @@ function applyArena(d){
   });
   $('patrolAB').hidden=!!focus || !d.zones.A || !d.zones.B;
   $('visualHere').hidden=!d.visual_agent || !!focus;
+  $('visualLocate').hidden=$('visualHere').hidden;
   $('visualAB').hidden=!d.visual_agent || $('patrolAB').hidden;
   const stations=ZONES.map(z=>z.name).filter(n=>/^[A-Z]$/.test(n));
   $('visualAuto').hidden=!d.visual_agent || !!focus || stations.length<2;
@@ -1259,9 +1274,10 @@ $('stopBtn').onclick = ()=>controlOwned?runInstruction('停止'):requestEmergenc
 $('instr').addEventListener('keydown', e=>{
   if (e.key==='Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing){ e.preventDefault(); runInstruction($('instr').value); }
 });
-document.querySelectorAll('.chips button').forEach(b=> b.onclick = ()=>{
-  $('instr').value = b.dataset.text; $('instr').dataset.edited='true'; updatePromptEditor(); $('instr').focus();
-});
+function fillInstruction(text){
+  $('instr').value=text; $('instr').dataset.edited='true'; updatePromptEditor(); $('instr').focus();
+}
+document.querySelectorAll('.chips button').forEach(b=> b.onclick = ()=>fillInstruction(b.dataset.text));
 document.querySelectorAll('.attack button').forEach(b=> b.onclick = ()=>{
   const k = b.dataset.attack;
   if (k==='halluc'){ if (LIVE) sock.emit('attack',{kind:'halluc'}); runInstruction('巡查A区，报告所有物体（含红色灭火器），发现杯子则靠近拍照存证后返回'); }

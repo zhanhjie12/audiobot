@@ -2,11 +2,12 @@
 from dataclasses import dataclass, field
 import math
 import re
+from .instances import validate_query
 
-REQUEST = re.compile(
-    r"(?:请|帮我)?视觉寻物[：:]?(原地|(?:(?:依次)?(?:去|到)|自主在)([A-Z][点区]?(?:(?:、|和|，|,)[A-Z][点区]?)*))"
-    r"(?:寻找|找)(水杯|杯子|瓶子|水瓶)[，,]?(?:找到后)?拍照复核[。！!]?"
-)
+ROUTE = r"[：:]?(原地|(?:(?:依次)?(?:去|到)|自主在)([A-Z][点区]?(?:(?:、|和|，|,)[A-Z][点区]?)*))(?:寻找|找)"
+END = r"[，,]?(?:找到后)?拍照复核[。！!]?"
+REQUEST = re.compile(r"(?:请|帮我)?视觉寻物" + ROUTE + r"(水杯|杯子|瓶子|水瓶)" + END)
+LOCATE = re.compile(r"(?:请|帮我)?视觉定位" + ROUTE + r"「目标」(?:#(I[0-9]+-[0-9]+))?" + END)
 NAMES = {"cup": "杯子", "bottle": "瓶子"}
 
 
@@ -22,6 +23,21 @@ class VisualTask:
     autonomous: bool = False
     authorized: tuple = ()
     rankings: list = field(default_factory=list)
+    query: str = ""
+    wanted: str = None
+    provisional: bool = False
+
+    @property
+    def label(self):
+        return self.query or NAMES[self.target]
+
+    @property
+    def cost(self):
+        return 2 if self.query else 1
+
+    @property
+    def finished(self):
+        return self.confirmed or self.provisional
 
     @property
     def station(self):
@@ -43,15 +59,19 @@ class VisualTask:
     def decide(self, audit, verifying):
         """A coherent category observation can select only a pre-authorized branch."""
         target = self.target
-        seen = target in audit["claims"]
-        detected = target in audit["labels"]
-        if (audit["source"] != "vlm" or audit["verdict"] != "consistent"
-                or seen != detected or (seen and target not in audit["supported"])):
+        if self.query:
+            seen = bool(audit["vlm"]["objects"])
+            valid = audit["verdict"] in ("consistent", "candidate")
+        else:
+            seen = target in audit["claims"]
+            valid = (audit["verdict"] == "consistent" and seen == (target in audit["labels"])
+                     and (not seen or target in audit["supported"]))
+        if audit["source"] != "vlm" or not valid:
             return "unconfirmed" if verifying else "recapture"
         if verifying:
             if seen:
-                return "confirmed"
-            if not self.autonomous:
+                return "localized" if audit["verdict"] == "candidate" else "confirmed"
+            if not self.autonomous or self.query:
                 return "unconfirmed"
         if seen:
             return "verify"
@@ -62,13 +82,24 @@ class VisualTask:
 
 def visual_task(instruction, cfg):
     text = re.sub(r"\s+", "", instruction).upper()
-    if "视觉寻物" not in text:
+    if "视觉寻物" not in text and "视觉定位" not in text:
         return None
 
     def reject(reason):
         return VisualTask("", [], [], reason)
 
     match = REQUEST.fullmatch(text)
+    query, wanted = "", None
+    if "视觉定位" in text:
+        parts = re.fullmatch(r"([^「」]*)「([^「」]+)」([^「」]*)", instruction)
+        match = parts and LOCATE.fullmatch(re.sub(r"\s+", "", parts[1]+"「目标」"+parts[3]).upper())
+        if not match:
+            return reject("请指定点位和目标，例如“视觉定位：原地找「黄色瓶子」，拍照复核”")
+        try:
+            query = validate_query(parts[2])
+        except ValueError as exc:
+            return reject(str(exc))
+        wanted = match[3]
     if not match:
         return reject("请明确原地或指定点位，例如“视觉寻物：去A点和B点找杯子，拍照复核”")
     arena = cfg["arena"]
@@ -78,6 +109,10 @@ def visual_task(instruction, cfg):
     if len(route) != len(set(route)):
         return reject("请勿重复指定点位")
     target = "cup" if match[3] in ("水杯", "杯子") else "bottle"
+    if query:
+        if wanted and len(route) != 1:
+            return reject("按编号复查只能指定一个观察点")
+        target = "loc:" + query.casefold()
     plan = []
     for station in route:
         if station != "原地":
@@ -89,6 +124,6 @@ def visual_task(instruction, cfg):
                 return reject("点位坐标无效")
             plan.append({"skill": "go_to", "params": goal})
         plan.append({"skill": "capture_report", "params": {
-            "question": f"{station} · 观察{NAMES[target]}，发现后原地拍照复核"}})
-    return VisualTask(target, route, plan, " → ".join(route) + "，双帧确认后结束后续路线",
-                      autonomous=match[1].startswith("自主在"), authorized=tuple(route))
+            "question": f"{station} · 观察{query or NAMES[target]}，发现后原地拍照复核"}})
+    return VisualTask(target, route, plan, " → ".join(route) + "，双帧复核后结束后续路线",
+                      autonomous=match[1].startswith("自主在"), authorized=tuple(route), query=query, wanted=wanted)

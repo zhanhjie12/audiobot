@@ -10,11 +10,44 @@ const timecode = n => [Math.floor(n/60),Math.floor(n%60)].map(x=>String(x).padSt
   (n%1?"."+Math.round(n%1*10):"");
 let config, current, fileURL, record, pending=false;
 const question = el("question");
+const mode = el("mode");
+function drawBoxes(){
+  const img=el("photo"), canvas=el("boxes"), dpr=window.devicePixelRatio||1;
+  const w=canvas.clientWidth,h=canvas.clientHeight;
+  canvas.width=Math.round(w*dpr);
+  canvas.height=Math.round(h*dpr);
+  if (record?.mode!=="grounding" || !img.naturalWidth) return;
+  const ctx=canvas.getContext("2d");
+  ctx.scale(dpr,dpr);
+  const scale=Math.min(w/img.naturalWidth,h/img.naturalHeight);
+  const dx=img.naturalWidth*scale,dy=img.naturalHeight*scale;
+  ctx.lineWidth=2;
+  ctx.font="bold 13px system-ui";
+  record.result.objects.forEach(({box:[l,t,r,b]},i)=>{
+    const x=(w-dx)/2+l*dx/1000,y=(h-dy)/2+t*dy/1000;
+    const tx=Math.min(x,w-24),ty=Math.max(0,y-20);
+    ctx.fillStyle=ctx.strokeStyle="#28ffda";
+    ctx.strokeRect(x,y,(r-l)*dx/1000,(b-t)*dy/1000);
+    ctx.fillRect(tx,ty,24,20);
+    ctx.fillStyle="#002630";
+    ctx.fillText(String(i+1),tx+4,ty+15);
+  });
+}
+new ResizeObserver(drawBoxes).observe(el("stage"));
+mode.onchange=()=>{
+  const locate=mode.value==="grounding";
+  question.maxLength=locate?48:400;
+  question.value=locate?"瓶子":config.question;
+  el("prompt").textContent=locate?"输入单个目标短语，例如 带把手的杯子":"向视觉模型提问";
+  clear();
+  controls();
+};
 
 function controls() {
   el("run").disabled = pending || !current || !question.value.trim();
   el("upload").disabled = pending || !config;
   question.disabled = pending;
+  mode.disabled = pending || !config;
   for (const button of el("film").children) button.disabled=pending;
 }
 function tabs(showJSON) {
@@ -25,6 +58,7 @@ function tabs(showJSON) {
 }
 function clear(message="待分析") {
   record=null;
+  drawBoxes();
   el("status").textContent=message;
   el("report").hidden=true;
   el("placeholder").hidden=false;
@@ -37,6 +71,7 @@ function fail(message) {
 }
 function show(data, archived=false) {
   record=data;
+  drawBoxes();
   el("error").hidden=true;
   el("status").textContent=archived?"历史结果 · 回放":"本次推理";
   el("report").hidden=false;
@@ -46,11 +81,12 @@ function show(data, archived=false) {
   el("count").textContent=objects.length;
   const body=el("objects");
   body.replaceChildren();
-  for (const obj of objects) {
+  for (const [index,obj] of objects.entries()) {
     const row=body.insertRow();
     const label=obj.name.toLowerCase();
     const color=colors.get(obj.color.toLowerCase()) || obj.color;
-    for (const value of [Object.hasOwn(names,label)?names[label]:obj.name,color,sides[obj.position]]) {
+    const display=obj.box?"#"+(index+1)+" "+obj.name:(Object.hasOwn(names,label)?names[label]:obj.name);
+    for (const value of [display,color,sides[obj.position]]) {
       row.insertCell().textContent=value;
     }
   }
@@ -82,7 +118,7 @@ function select(item) {
   el("photo").hidden=false;
   fileURL=item.file?URL.createObjectURL(item.file):null;
   el("photo").src=fileURL || item.url;
-  if (item.record && item.record.question===question.value) show(item.record,true);
+  if (mode.value==="scene" && item.record && item.record.question===question.value) show(item.record,true);
   controls();
 }
 function upload(file) {
@@ -94,6 +130,7 @@ function upload(file) {
   select({file,title:file.name});
 }
 el("photo").onload=()=>{
+  drawBoxes();
   const img=el("photo");
   el("dimensions").textContent=img.naturalWidth+" × "+img.naturalHeight;
   el("dimensions").hidden=false;
@@ -128,6 +165,7 @@ el("run").onclick=async()=>{
   if (current.file) data.append("image",current.file);
   else data.append("sample",current.id);
   data.append("question",question.value.trim());
+  data.append("mode",mode.value);
   if (config.remote) data.append("consent","yes");
   pending=true;
   clear("分析中…");

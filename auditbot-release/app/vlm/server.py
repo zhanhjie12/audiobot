@@ -98,6 +98,9 @@ def create_app(folder=None, cfg=None):
             else:
                 return jsonify(error="请选择一张可用的图片"), 400
             question = request.form.get("question", "").strip()
+            if request.form.get("mode") == "grounding":
+                from .grounding import locate
+                return jsonify(locate(cfg, prepare(raw), question))
             return jsonify(infer(cfg, prepare(raw), question))
         except ValueError as exc:
             return jsonify(error=str(exc)), 400

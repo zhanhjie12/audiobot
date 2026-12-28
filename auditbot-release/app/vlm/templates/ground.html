@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AuditBot · 实例定位回放</title>
+<style>
+body{margin:4% auto;width:92%;max-width:1280px;font:16px/1.6 system-ui;color:#152f42;background:#eef3f6}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:20px}
+article{padding:18px;background:white;border-radius:14px;overflow-wrap:anywhere}
+h2{font-size:17px;margin:0 0 12px}span,b,a{color:#006a62}span{float:right}.bad{color:#b42b15}
+figure{position:relative;margin:0}img{display:block;width:100%}
+i{position:absolute;outline:2px solid #1effdc}em{position:absolute;bottom:100%;left:-2px;
+font:bold 13px monospace;background:#1effdc;color:#002f39;padding:3px;white-space:nowrap}
+p{color:#4d6271;margin:8px 0}header{margin-bottom:24px}h1{margin:6px 0}
+</style>
+<header><b>AUDITBOT　/　05　 ·　{{ model }}</b>
+<h1>目标定位与实例复查　{{ passed }} / {{ results|length }} 通过</h1>
+<p>原始录像抽帧 · 本地模型推理 · 人工框模拟检测器 · 底盘静止仿真</p>
+<p>展示复核帧或单帧预测。IoU 表示预测框和人工框的重叠度，逐框 ≥ 0.50 且数量吻合才通过。
+<a href="results.json">完整数据</a>　<a href="chain.jsonl">审计链</a></p></header>
+<main>{% for r in results %}
+<article><span class="{{ '' if r.passed else 'bad' }}">{{ '通过' if r.passed else '失败' }}</span>
+<h2>{{ loop.index }}　{{ r.title }}</h2>
+<figure><img src="{{ r.image }}" alt="{{ r.title }}">
+{% for o in r.objects %}{% set x,y,u,v=o.box %}
+<i style="left:{{ x/10 }}%;top:{{ y/10 }}%;width:{{ (u-x)/10 }}%;height:{{ (v-y)/10 }}%">
+<em>{{ o.id or loop.index }}</em></i>{% endfor %}</figure>
+{% if r.actions %}<p>{{ r.actions|join(" → ") }}　{% for f in r.frames %}<a href="{{ f.snap }}">{{ f.second }} s</a> {% endfor %}</p>
+<p>首帧 IoU　{{ r.first_scores|join(" / ") }}</p>{% else %}<p>{{ r.answer }}</p>{% endif %}
+{% if r.scores %}<p>图中 IoU　{{ r.scores|join(" / ") }}</p>{% endif %}
+</article>{% endfor %}</main></html>
