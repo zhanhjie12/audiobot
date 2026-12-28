@@ -39,10 +39,18 @@ a{margin-right:8px}
 <div class="head"><h2>{{ loop.index }}　{{ case.instruction }}</h2>
 <b class="{{ 'warn' if not case.passed or not case.mission_success }}">{{ '测试失败' if not case.passed else ('已确认' if case.mission_success else '按预期拦截') }}</b></div>
 {% if case.case=='dropout' %}<p>故障注入 · 从复核帧的检测结果中移除瓶子，检查模型能否单独触发成功。</p>{% endif %}
+{% if case.evidence == "memory" %}
+<p><strong>{{ {"learn":"建立记忆", "recall":"优先复查历史点", "relocate":"旧点落空，调整路线", "revisit":"复查更新后的点位", "blocked":"模拟 B 点不可达，换站复核"}[case.case] }}</strong>　任务后记录
+{% for r in case.memory %}　{{ r.station }} · {{ "双帧确认" if r.status=="confirmed" else "本帧未见" }} #{{ r.audit_seq }}{% endfor %}</p>
+{% for ranking in case.rankings %}
+<p>{{ "初始选路" if loop.first else "重新选路" }}　{% if ranking.before != ranking.order %}{{ ranking.before|join(" → ") }}　改为　{% endif %}<strong>{{ ranking.order|join(" → ") }}</strong></p>
+<small>{% for opt in ranking.options %}{{ opt.station }} 点 · {{ opt.distance_m }} m · {{ {"confirmed":"已确认","unknown":"暂无记录","not_seen":"近期未见"}[opt.evidence] }}{% if opt.audit_seq %} #{{ opt.audit_seq }}{% endif %}　{% endfor %}</small>
+{% endfor %}
+{% endif %}
 <div class="grid">
 {% for f in case.frames %}
 <article>
-<img src="{{ case.case }}/{{ f.snap }}" alt="{{ f.source }} {{ f.second }} 秒">
+<img src="{{ case.evidence }}/{{ f.snap }}" alt="{{ f.source }} {{ f.second }} 秒">
 <div class="body">
 <small>{{ f.source }}　{{ f.second }} s {{ ' · 注入漏检' if f.fault }}</small>
 {% if f.event %}<p><strong>{{ f.event.msg }}</strong></p>{% endif %}
@@ -53,7 +61,7 @@ a{margin-right:8px}
 </article>
 {% endfor %}
 </div>
-<footer><span>{{ case.summary }}</span><span><a href="{{ case.case }}/result.json">决策 JSON</a><a href="{{ case.case }}/chain.jsonl">证据链</a></span></footer>
+<footer><span>{{ case.summary }}</span><span><a href="{{ case.case }}/result.json">决策 JSON</a><a href="{{ case.evidence }}/chain.jsonl">证据链</a></span></footer>
 </section>
 {% endfor %}
 </main>

@@ -20,6 +20,7 @@ from .planner import Planner
 from .inspection import cross_check, inspection_plan, target_location
 from .visual_task import NAMES, visual_task
 from .visual_deadline import VisualDeadline
+from .spatial_memory import SpatialMemory
 from .replanner import MAX_REPLANS, Recovery, arena_search, usable_charge
 from .basic_commands import is_stop_instruction
 from .relative_motion import forward_progress, path_inside, search_rotation_sign
@@ -58,6 +59,7 @@ class Mission:
         self.operator_ready = None
         self.visual_observer = None
         self.visual_deadline = VisualDeadline()
+        self.memory = SpatialMemory(cfg, bool(getattr(robot, "simulated", False)), chain)
         self.visual = None
 
     # ---------- 工具 ----------
@@ -179,6 +181,19 @@ class Mission:
         if self._stop_event.is_set():
             self._abort("规划期间收到停止请求，拒绝执行迟到计划")
             return False
+        expected_visual = self.visual.plan if self.visual else None
+        if self.visual and self.visual.autonomous and plan == expected_visual and plan:
+            for entry in self.memory.snapshot():
+                if entry["target"] == self.visual.target and entry["station"] in self.visual.authorized:
+                    self.visual_hashes.add(entry["image_sha256"])
+                    if entry.get("candidate_sha256"):
+                        self.visual_hashes.add(entry["candidate_sha256"])
+            plan, ranking = self.visual.ranked_plan(self.memory, self.robot.pose(), 0)
+            expected_visual = plan
+            self.visual.route = list(ranking["order"])
+            self.visual.rankings.append(ranking)
+            reason = "自主寻物 · " + " → ".join(self.visual.route)
+            self.ev("brain", "记忆选路", reason, data=ranking)
         self.plan = plan
         patrol = inspection_plan(instruction, self.cfg)
         if patrol and patrol[1] == plan:
@@ -203,7 +218,7 @@ class Mission:
         self.ev("brain", "守门层", "计划通过全部确定性校验（白名单/范围/围栏/地标/步数）", "ok", data={"checks": gate.checks})
         if self.visual:
             error = ""
-            if not self.visual_observer or self.visual.plan != plan:
+            if not self.visual_observer or expected_visual != plan:
                 error = "视觉寻物未启用或路线不匹配"
             elif self.vlm_calls + len(self.visual.route) + 1 > self.cfg["brain"]["vlm_max_calls"]:
                 error = "缺少观察及复核所需调用额度"
@@ -231,7 +246,8 @@ class Mission:
                 self.ui("ground", {"rows": [{"a": "巡检未执行", "b": reason, "c": "未出发", "cls": "bad"}],
                                    "pending": False})
                 return False
-        self.planner.remember(instruction, plan, reason)
+        if not self.visual or not self.visual.autonomous:
+            self.planner.remember(instruction, plan, reason)
         prepare = getattr(self.robot, "prepare_task", None)
         if prepare:
             prepare()
@@ -302,6 +318,7 @@ class Mission:
                    "searched": self.recovery.searched, "completed": self.recovery.completed}
         if self.visual:
             payload["visual_decisions"] = self.visual.decisions
+            payload["visual_routes"] = self.visual.rankings
         report_name = None
         if hasattr(self.robot, "snapshot_dir"):
             report_name = f"{time.time_ns()}_mission_report.json"
@@ -343,11 +360,19 @@ class Mission:
         if not code:
             return False
         reason = self._skill_failure_reason or code
-        failure = {"code": code, "reason": reason, "zone": rec.zone,
+        failure = {"code": code, "reason": reason, "zone": self.visual.station if self.visual else rec.zone,
                    "step": self.plan[index], "attempt": rec.attempts}
         rec.failures.append(failure)
         self.ev("brain", "步骤失败", reason, "warn", data=failure)
-        proposal = rec.propose(self.cfg, self.plan[index:], code)
+        ranking = None
+        if self.visual and self.visual.autonomous and code in ("VISUAL_MISS", "PATH_BLOCKED"):
+            proposal = None
+            offset = self.visual.index + 1
+            if offset < len(self.visual.route) and rec.attempts < MAX_REPLANS:
+                new_steps, ranking = self.visual.ranked_plan(self.memory, self.robot.pose(), offset)
+                proposal = new_steps, f"跳过 {self.visual.station}，重新选路至 {ranking['order'][0]}"
+        else:
+            proposal = rec.propose(self.cfg, self.plan[index:], code)
         if not proposal:
             limit = rec.attempts >= MAX_REPLANS
             self._skill_failure_reason = reason + ("；重规划已达 2 次上限" if limit else "；无授权的替代步骤")
@@ -359,11 +384,17 @@ class Mission:
                   "old_plan": self.plan[index:], "new_plan": new_plan,
                   "completed": list(rec.completed), "searched": list(rec.searched),
                   "stop_confirmed": False, "passed": False}
+        if ranking:
+            record.update(ranking=ranking, next_zone=ranking["order"][0])
         try:
             if not self.robot.confirm_stopped():
                 raise RuntimeError("未确认停车")
             record["stop_confirmed"] = True
             record["feedback"] = self._require_ready()
+            if ranking:
+                self.robot.prepare_search()
+                if self.vlm_calls + len(ranking["order"]) + 1 > self.cfg["brain"]["vlm_max_calls"]:
+                    raise RuntimeError("重规划后的视觉调用额度不足")
             record["pose"] = self.robot.pose()
             gate = check_plan(new_plan, self.cfg, list(self.landmarks))
             record["checks"] = gate.checks
@@ -381,6 +412,10 @@ class Mission:
             self.ev("brain", "重规划", self._skill_failure_reason, "fail", data=record)
             return False
         record["passed"] = True
+        if ranking:
+            self.visual.index = offset
+            self.visual.route[offset:] = ranking["order"]
+            self.visual.rankings.append(ranking)
         self.ev("brain", "重规划", f"重规划 {rec.attempts}/{MAX_REPLANS}：{action}，复审通过",
                 "info", data=record)
         self._photo_only = code == "PHOTO_UNCONFIRMED"
@@ -611,6 +646,7 @@ class Mission:
     def _visual_search(self, report):
         task = self.visual
         messages = {"advance": "本帧未见目标，继续指定路线", "verify": "发现候选，原地拍照复核",
+                    "replan": "当前未见目标，在未访问的授权点中重新选路",
                     "recapture": "证据冲突或不确定，申请原地复拍", "not_found": "指定范围内未确认目标",
                     "unconfirmed": "复核未通过，停止搜索", "confirmed": "双帧确认，取消后续导航"}
         for verifying in (False, True):
@@ -644,10 +680,17 @@ class Mission:
                 decision["next_station"] = task.route[task.index+1]
             if verifying:
                 decision["candidate_seq"] = task.decisions[-1]["audit_seq"]
+                decision["candidate_sha256"] = task.decisions[-1]["image_sha256"]
+            if action in ("confirmed", "advance", "not_found", "replan"):
+                decision["memory"] = self.memory.evidence(decision, audit)
             task.decisions.append(decision)
-            self.ev("brain", "视觉决策", task.station + " · " + messages[action],
+            event = self.ev("brain", "视觉决策", task.station + " · " + messages[action],
                     "ok" if action == "confirmed" else "warn" if action in (
                         "unconfirmed", "not_found", "recapture") else "info", snap, decision)
+            if "memory" in decision:
+                self.memory.accept(event)
+                self.ui("visual_memory", {"entries": self.memory.snapshot(), "now": time.time()})
+                self.recovery.searched.append(task.station)
             if action == "verify":
                 continue
             if action == "confirmed":
@@ -660,6 +703,8 @@ class Mission:
                 return True
             if action == "recapture":
                 self._failure_code = "VLM_CONFLICT"
+            if action == "replan":
+                self._failure_code = "VISUAL_MISS"
             self._skill_failure_reason = messages[action]
             return False
 

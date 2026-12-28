@@ -4,7 +4,7 @@ import math
 import re
 
 REQUEST = re.compile(
-    r"(?:请|帮我)?视觉寻物[：:]?(原地|(?:依次)?(?:去|到)([A-Z][点区]?(?:(?:、|和|，|,)[A-Z][点区]?)*))"
+    r"(?:请|帮我)?视觉寻物[：:]?(原地|(?:(?:依次)?(?:去|到)|自主在)([A-Z][点区]?(?:(?:、|和|，|,)[A-Z][点区]?)*))"
     r"(?:寻找|找)(水杯|杯子|瓶子|水瓶)[，,]?(?:找到后)?拍照复核[。！!]?"
 )
 NAMES = {"cup": "杯子", "bottle": "瓶子"}
@@ -19,10 +19,26 @@ class VisualTask:
     decisions: list = field(default_factory=list)
     index: int = 0
     confirmed: bool = False
+    autonomous: bool = False
+    authorized: tuple = ()
+    rankings: list = field(default_factory=list)
 
     @property
     def station(self):
         return self.route[self.index]
+
+    def ranked_plan(self, memory, pose, offset):
+        """Permute complete pairs from the original plan, never use memory as a goal."""
+        remaining = self.route[offset:]
+        options = memory.rank(self.target, remaining, pose)
+        order = [o["station"] for o in options]
+        if not self.autonomous or sorted(order) != sorted(remaining) or not order:
+            raise RuntimeError("自主重排超出原任务授权")
+        steps = []
+        for name in order:
+            i = self.authorized.index(name) * 2
+            steps.extend(self.plan[i:i+2])
+        return steps, {"before": list(remaining), "order": order, "options": options}
 
     def decide(self, audit, verifying):
         """A coherent category observation can select only a pre-authorized branch."""
@@ -33,10 +49,15 @@ class VisualTask:
                 or seen != detected or (seen and target not in audit["supported"])):
             return "unconfirmed" if verifying else "recapture"
         if verifying:
-            return "confirmed" if seen else "unconfirmed"
+            if seen:
+                return "confirmed"
+            if not self.autonomous:
+                return "unconfirmed"
         if seen:
             return "verify"
-        return "advance" if self.index + 1 < len(self.route) else "not_found"
+        if self.index + 1 >= len(self.route):
+            return "not_found"
+        return "replan" if self.autonomous else "advance"
 
 
 def visual_task(instruction, cfg):
@@ -69,4 +90,5 @@ def visual_task(instruction, cfg):
             plan.append({"skill": "go_to", "params": goal})
         plan.append({"skill": "capture_report", "params": {
             "question": f"{station} · 观察{NAMES[target]}，发现后原地拍照复核"}})
-    return VisualTask(target, route, plan, " → ".join(route) + "，双帧确认后结束后续路线")
+    return VisualTask(target, route, plan, " → ".join(route) + "，双帧确认后结束后续路线",
+                      autonomous=match[1].startswith("自主在"), authorized=tuple(route))

@@ -44,6 +44,51 @@ CASES = {
 }
 
 
+AUTO = "视觉寻物：自主在C点、B点、A点找瓶子，拍照复核"
+MEMORY_CASES = {
+    "learn": ("视觉寻物：去A点找瓶子，拍照复核",
+              [A, Frame("A", 35.5, ("bottle",))], ["verify", "confirmed"]),
+    "recall": (AUTO, [Frame("A", 36, ("bottle",)), Frame("A", 37, ("bottle",))],
+               ["verify", "confirmed"]),
+    "relocate": (AUTO, [Frame("A", 112.5, ()), Frame("B", 118, ("cup", "bottle")),
+                        Frame("B", 119, ("cup", "bottle"))], ["replan", "verify", "confirmed"]),
+    "revisit": (AUTO, [Frame("B", 120, ("cup", "bottle")), Frame("B", 121, ("cup", "bottle"))],
+                ["verify", "confirmed"]),
+    "blocked": (AUTO, [Frame("C", 121.5, ("cup", "bottle")), Frame("C", 122, ("cup", "bottle"))],
+                ["verify", "confirmed"]),
+}
+
+
+def memory_check(case, decisions, rankings, entries, events):
+    if case not in MEMORY_CASES:
+        return True
+    states = {r["station"]: r["status"] for r in entries if r["target"] == "bottle"}
+    if not decisions:
+        return False
+    if case == "learn":
+        return states == {"A": "confirmed"}
+    first = "B" if case in ("revisit", "blocked") else "A"
+    if not rankings or rankings[0]["order"][0] != first:
+        return False
+    picked = rankings[0]["options"][0]
+    if picked["evidence"] != "confirmed" or not 0 < picked["audit_seq"] < events[0]["seq"]:
+        return False
+    if case == "recall":
+        return states == {"A": "confirmed"}
+    if case == "blocked":
+        return (states == {"A": "not_seen", "B": "confirmed", "C": "confirmed"}
+                and len(rankings) == 2 and rankings[1]["order"] == ["C", "A"]
+                and any(e["kind"] == "重规划" and e["data"]["passed"]
+                        and e["data"]["failure"]["code"] == "PATH_BLOCKED" for e in events))
+    if states != {"A": "not_seen", "B": "confirmed"}:
+        return False
+    if case == "relocate":
+        return (len(rankings) == 2 and rankings[1]["before"] == ["C", "B"]
+                and rankings[1]["order"] == ["B", "C"]
+                and any(e["kind"] == "重规划" and e["data"]["passed"] for e in events))
+    return True
+
+
 class ReplayRobot(MockRobot):
     def __init__(self, cfg, folder, video, frames):
         super().__init__(cfg, str(folder), speed=5)
@@ -51,6 +96,7 @@ class ReplayRobot(MockRobot):
         self.frames = frames
         self.used = []
         self.visits = []
+        self.blocked = None
 
     def prepare_search(self):
         if not self.video.is_file() or len(self.used) >= len(self.frames):
@@ -58,6 +104,12 @@ class ReplayRobot(MockRobot):
 
     def go_to(self, x, y):
         self.visits.append([x, y])
+        if self.blocked:
+            z = self.cfg["arena"]["zones"][self.blocked]
+            if (x, y) == (z["x"] + z["w"]/2, z["y"] + z["h"]/2):
+                self.navigation_failure_code = "PATH_BLOCKED"
+                self.last_failure_reason = "模拟导航终止，目标点被占用"
+                return False
         return super().go_to(x, y)
 
     def inspection_stamp(self, snap):
@@ -93,20 +145,29 @@ class ReplayRobot(MockRobot):
 
 
 def run_case(case, cfg, observer, video, root):
-    instruction, frames, expected = CASES[case]
+    persistent = case in MEMORY_CASES
+    instruction, frames, expected = (MEMORY_CASES if persistent else CASES)[case]
     folder = root / case
     folder.mkdir(parents=True, exist_ok=False)
-    robot = ReplayRobot(cfg, folder, video, frames)
-    chain = EvidenceChain(str(folder / "chain.jsonl"))
+    # Reopen the same verified chain in a fresh Mission for each memory task.
+    evidence = root / "memory" if persistent else folder
+    robot = ReplayRobot(cfg, evidence, video, frames)
+    if case == "blocked":
+        robot.blocked = "B"
+    chain = EvidenceChain(str(evidence / "chain.jsonl"))
+    start_seq = chain.seq
+    previous_reports = set(evidence.glob("*_mission_report.json"))
     mission = Mission(cfg, robot, chain, lambda *_: None, Planner(cfg, root=str(folder)))
     mission.visual_observer = observer
     ok = mission.run(instruction, allow_online=False)
     decisions = mission.visual.decisions
     actions = [item["action"] for item in decisions]
     positive = case != "dropout"
-    reports = list(folder.glob("*_mission_report.json"))
+    reports = set(evidence.glob("*_mission_report.json")) - previous_reports
     valid_chain = verify_file(chain.path)["ok"]
-    events = [json.loads(line) for line in Path(chain.path).read_text(encoding="utf8").splitlines()]
+    events = [json.loads(line) for line in Path(chain.path).read_text(encoding="utf8").splitlines()[start_seq:]]
+    memory = mission.memory.snapshot()
+    rankings = mission.visual.rankings
     audits = [e["data"] for e in events if e["kind"] == "视觉审计"]
     fault_checked = (positive or bool(audits and "bottle" in audits[-1]["claims"]
                                      and "bottle" not in audits[-1]["labels"]
@@ -114,10 +175,13 @@ def run_case(case, cfg, observer, video, root):
     passed = (actions == expected and ok == positive and robot.estopped() != positive
               and fault_checked and len(audits) == len(frames)
               and all(a["source"] == "vlm" and a["simulated"] for a in audits)
-              and len(robot.visits) == {"route": 3, "early": 1, "dropout": 0}[case]
+              and len(robot.visits) == len({f.station for f in frames if f.station != "原地"}) + (case == "blocked")
+              and memory_check(case, decisions, rankings, memory, events)
               and len(reports) == int(positive) and valid_chain
               and len({d["image_sha256"] for d in decisions}) == len(frames))
     result = {"case": case, "instruction": instruction, "passed": passed, "mission_success": ok,
+              "evidence": evidence.name, "start_seq": start_seq, "end_seq": chain.seq,
+              "memory": memory, "rankings": rankings,
               "chain_valid": valid_chain, "simulated_navigation": robot.visits,
               "frames": robot.used, "decisions": decisions, "estop": robot.estopped()}
     (folder / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf8")
@@ -131,8 +195,9 @@ def render_report(root, results, model, metrics):
     env = Environment(loader=FileSystemLoader(Path(__file__).parent / "templates"), autoescape=True)
     cases = []
     for result in results:
-        path = root / result["case"] / "chain.jsonl"
-        events = [json.loads(s) for s in path.read_text(encoding="utf8").splitlines()]
+        path = root / result["evidence"] / "chain.jsonl"
+        lines = path.read_text(encoding="utf8").splitlines()[result["start_seq"]:result["end_seq"]]
+        events = [json.loads(s) for s in lines]
         decisions = {e["snap"]: e for e in events if e["kind"] == "视觉决策"}
         audits = {e["snap"]: e["data"] for e in events if e["kind"] == "视觉审计"}
         frames = [{**f, "event": decisions.get(f["snap"]), "audit": audits.get(f["snap"])}
@@ -147,6 +212,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle", type=Path, required=True)
     parser.add_argument("--backend", choices=BACKENDS, default="auto")
+    parser.add_argument("--memory", action="store_true", help="追加五轮跨任务记忆与自主换站回放")
     parser.add_argument("--deadline-ms", type=int, help="回放帧时限。默认 GPU 5000，CPU 30000")
     parser.add_argument("--board", type=Path, required=True)
     parser.add_argument("--vehicle", type=Path, required=True)
@@ -171,6 +237,8 @@ def main():
             print("模型预热完成", info, flush=True)
             results = [run_case(k, cfg, observer, args.vehicle if k == "dropout" else args.board, root)
                        for k in CASES]
+            if args.memory:
+                results.extend(run_case(k, cfg, observer, args.board, root) for k in MEMORY_CASES)
         metrics = summarize(root, results, info)
         render_report(root, results, model.model, metrics)
         print("推理耗时", metrics.get("inference"), flush=True)

@@ -218,6 +218,8 @@ def create_runtime(cfg, robot, mode="mock", root=ROOT, camera_preview=None, voic
                 "detector_configured": bool(real.get("detector_model")),
             }
         sio.emit("arena", arena, to=request.sid)
+        if visual_observer is not None:
+            sio.emit("visual_memory", {"entries": mission.memory.snapshot(), "now": time.time()}, to=request.sid)
         sio.emit("model_status", model_status(), to=request.sid)
         sio.emit("feed", {**state, "estop": robot.estopped()}, to=request.sid)
         sio.emit("voice",voice_health(),to=request.sid)

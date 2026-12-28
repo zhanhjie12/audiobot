@@ -279,3 +279,151 @@ def test_latency_recorded_after_confirmation(rig):
     for decision in rig.m.visual.decisions:
         assert 0 <= decision["frame_ms"] < decision["frame_limit_ms"] == 5000
         assert decision["capture_ms"] >= 0
+
+
+AUTO = "视觉寻物：自主在C点、B点、A点找杯子，拍照复核"
+
+
+def learn_a(rig):
+    rig.frame(data=b"initial")
+    rig.frame(data=b"second")
+    assert rig.run("视觉寻物：去A点找杯子，拍照复核")
+    rig.robot.x, rig.robot.y = .45, .45
+    rig.visits.clear()
+
+
+def test_restart_and_reroute(rig):
+    from brain.spatial_memory import SpatialMemory
+
+    learn_a(rig)
+    rig.m.memory = SpatialMemory(rig.cfg, False, EvidenceChain(rig.m.chain.path))
+    entry, = rig.m.memory.snapshot()
+    assert entry["status"] == "confirmed" and entry["observer_xy"] == [1.1, 3.0]
+    assert "estimated_target_xy" not in entry
+    rig.frame("bottle")
+    rig.frame()
+    rig.frame()
+    assert rig.run(AUTO)
+    assert rig.visits == [(1.1, 3.0), (3.0, 3.0)]
+    assert rig.actions() == ["replan", "verify", "confirmed"]
+    first, second = rig.m.visual.rankings
+    assert first["order"] == ["A", "C", "B"]
+    assert second["before"] == ["C", "B"] and second["order"] == ["B", "C"]
+    event, = [e["data"] for e in rig.events if e["kind"] == "重规划"]
+    assert event["passed"] and event["stop_confirmed"] and event["next_zone"] == "B"
+    assert event["failure"]["zone"] == "A" and event["searched"] == ["A"]
+    assert {r["station"]: r["status"] for r in rig.m.memory.snapshot()} == {"A":"not_seen", "B":"confirmed"}
+
+
+def test_scope_expiry_and_target_isolation(rig):
+    from brain.spatial_memory import SpatialMemory
+
+    learn_a(rig)
+    memory = rig.m.memory
+    entry, = memory.snapshot()
+    assert memory.snapshot(entry["observed_at"] + 1800) == []
+    assert memory.snapshot(entry["observed_at"] - 1) == []
+    assert SpatialMemory(rig.cfg, True, rig.m.chain).snapshot() == []
+    rig.cfg["brain"]["memory_site"] = "other"
+    assert SpatialMemory(rig.cfg, False, rig.m.chain).snapshot() == []
+    assert memory.rank("bottle", ["A", "C"], (.45, .45))[0]["station"] == "C"
+
+
+@pytest.mark.parametrize("command", [
+    "视觉寻物：依次去B点和A点找杯子，拍照复核",
+    "视觉寻物：自主在B点找杯子，拍照复核",
+])
+def test_memory_cannot_extend_or_override_route(rig, command):
+    learn_a(rig)
+    rig.frame()
+    rig.frame()
+    assert rig.run(command)
+    assert rig.visits == [(3., 3.)]
+
+
+def test_memory_is_not_confirmation(rig):
+    learn_a(rig)
+    rig.frame(data=b"second")
+    assert not rig.run(AUTO)
+    assert rig.robot.estopped() and not rig.actions()
+    assert len(rig.visits) == 1
+
+
+def test_replan_when_target_disappears_between_frames(rig):
+    rig.frame()
+    rig.frame("bottle")
+    rig.frame()
+    rig.frame()
+    assert rig.run(AUTO)
+    assert rig.actions() == ["verify", "replan", "verify", "confirmed"]
+    assert len(rig.visits) == 2
+    miss, = [r for r in rig.m.memory.snapshot() if r["status"] == "not_seen"]
+    assert rig.m.memory.snapshot(miss["observed_at"] + 301)[0]["status"] == "confirmed"
+
+
+def test_disagreement_does_not_authorize_departure(rig):
+    rig.frame()
+    rig.frame("bottle", "cup")
+    assert not rig.run(AUTO)
+    assert rig.robot.estopped() and len(rig.visits) == 1
+    assert rig.actions() == ["verify", "unconfirmed"] and not rig.m.memory.snapshot()
+
+
+def test_path_blocked_does_not_erase_memory(rig):
+    learn_a(rig)
+    move = rig.robot.go_to
+
+    def blocked(x, y):
+        if not rig.visits:
+            rig.visits.append((x, y))
+            rig.robot.navigation_failure_code = "PATH_BLOCKED"
+            return False
+        return move(x, y)
+
+    rig.robot.go_to = blocked
+    rig.frame()
+    rig.frame()
+    assert rig.run(AUTO)
+    assert rig.visits == [(1.1, 3.), (3., 1.)]
+    assert len(rig.m.memory.snapshot()) == 2
+
+
+@pytest.mark.parametrize("mode", ["unknown", "feedback", "budget"])
+def test_autonomous_recovery_fail_closed(rig, mode):
+    def fail(x, y):
+        rig.visits.append((x, y))
+        rig.robot.navigation_failure_code = "UNKNOWN" if mode == "unknown" else "PATH_BLOCKED"
+        if mode == "feedback":
+            rig.robot.feedback_valid = False
+        if mode == "budget":
+            rig.m.recovery.attempts = 2
+        return False
+    rig.robot.go_to = fail
+    assert not rig.run(AUTO)
+    assert rig.robot.estopped() and len(rig.visits) == 1 and not rig.stamps
+    assert len(rig.m.visual.rankings) == 1
+
+
+def test_spatial_location_only_from_unique_fused_detection(tmp_path):
+    from brain.spatial_memory import SpatialMemory
+
+    cfg = load_config(APP_ROOT / "brain/config.yaml")
+    cfg["real"]["vision_calibrated"] = True
+    memory = SpatialMemory(cfg, False, EvidenceChain(str(tmp_path / "chain.jsonl")))
+    decision = {"station":"A", "target":"cup", "action":"confirmed", "pose":[1., 2.],
+                "simulated":False, "candidate_sha256":"initial"}
+    hit = {"cls":"cup", "conf":.95, "map_x":1.2, "map_y":2.4, "range":.45, "bearing":.2}
+    audit = {"vlm":{"objects":[{"name":"cup", "position":"center"}]}, "detections":[hit]}
+    entry = memory.evidence(decision, audit)
+    assert entry["estimated_target_xy"] == [1.2, 2.4] and entry["image_side"] == "center"
+    audit["detections"].append(hit)
+    assert "estimated_target_xy" not in memory.evidence(decision, audit)
+
+
+def test_all_stations_checked_once_then_stop(rig):
+    for _ in range(3):
+        rig.frame("")
+    assert not rig.run(AUTO)
+    assert rig.actions() == ["replan", "replan", "not_found"]
+    assert len(set(rig.visits)) == 3 and rig.robot.estopped()
+    assert rig.m.recovery.attempts == 2

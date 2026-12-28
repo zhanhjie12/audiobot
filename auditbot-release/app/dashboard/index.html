@@ -276,6 +276,8 @@ body.video .panel h2{font-size:16px;margin-bottom:9px}
 body.video #instrPanel .panel-body{gap:8px}
 body.video #instrPanel #instr{height:96px;min-height:80px;font-size:17px}
 body.video #instrPanel .chips,body.video #planPanel .active-prompt,body.video #planBox{display:none}
+body.video #instrPanel .chips:has(#visualAuto:not([hidden])){display:flex}
+body.video #instrPanel .chips button:not(#visualAuto){display:none}
 body.video #instrPanel .voice-controls:has(button:disabled){display:none}
 body.video #instrPanel .mission-summary{padding:8px 10px}
 body.video #instrPanel .actions button{padding:8px 12px}
@@ -303,6 +305,10 @@ body.video #timelinePanel .panel-resize::after{border-left:2px solid currentColo
 }
 #auditTrail{display:grid;gap:7px;overflow:auto;flex:none;max-height:140px;margin:6px 0}
 #auditTrail:empty{display:none}
+#spatialMemory{flex:none;font-size:13px;margin-top:8px;color:var(--text-2)}
+#spatialMemory summary{cursor:pointer;color:var(--mid)}
+#memoryEntries{display:grid;gap:5px;max-height:130px;overflow:auto;padding:4px 0}
+#memoryEntries a{color:var(--text);text-decoration:underline;text-underline-offset:3px}
 .audit-frame{display:grid;grid-template-columns:80px 1fr;align-items:center;gap:10px;padding:8px;border:1px solid var(--line);border-radius:9px;background:#111d32;font-size:13px;overflow-wrap:anywhere}
 .audit-frame img{display:block;width:80px;max-height:70px;object-fit:contain}
 .audit-frame strong{color:var(--warn)}
@@ -371,6 +377,7 @@ body.video #timelinePanel .panel-resize::after{border-left:2px solid currentColo
         <button type="button" id="patrolAB" data-zone="B" data-text="依次去 A 点和 B 点，各拍一张照片，汇报每处看到了什么">A、B 巡检</button>
         <button type="button" hidden id="visualHere" data-text="视觉寻物：原地找杯子，拍照复核">原地双帧复核</button>
         <button type="button" hidden id="visualAB" data-text="视觉寻物：去A点和B点找瓶子，拍照复核">A、B 视觉寻瓶</button>
+        <button type="button" hidden id="visualAuto" title="只在按钮列出的授权点内调整顺序，找到后须重新拍照">自主寻瓶</button>
         <button type="button" hidden id="areaSearch" data-text="全场找红色水杯，拍照" title="依次访问已登记的搜索区，最多重规划两次">全场找红杯</button>
         <button type="button" data-text="前进10厘米" title="填入相对前进任务">前进10cm</button>
         <button type="button" data-text="左转30度" title="填入相对左转任务">左转30°</button>
@@ -449,6 +456,12 @@ body.video #timelinePanel .panel-resize::after{border-left:2px solid currentColo
       <div class="photo-actions"><button id="showPhoto" type="button" hidden>展示任务照片</button><a id="cupPhotoLink" hidden target="_blank" rel="noopener" style="color:var(--mid)">打开照片</a></div>
       <p id="visualReviewState" hidden>明确下达“找杯子”时才旋转搜索，发现后停车拍照；普通导航不触发搜索。</p>
       <div id="auditTrail" aria-label="任务原图、视觉回答与同帧检测" aria-live="polite"></div>
+      <details id="spatialMemory" hidden>
+        <summary id="memorySummary">空间记忆</summary>
+        <small>地图虚圈为历史观察点，点击记录查看证据。</small>
+        <div id="memoryRoute" role="status"></div>
+        <div id="memoryEntries"></div>
+      </details>
       <div class="vlmbox" id="vlmBox">VLM 结构化描述将显示在此。</div>
     </div>
     <div class="panel" id="groundPanel">
@@ -754,7 +767,31 @@ function renderAuditFrame(ev){
   $('auditTrail').prepend(row);
   $('auditTrail').scrollTop=0;
 }
+let memoryEntries=[];
+function renderMemory(){
+  memoryEntries=memoryEntries.filter(r=>r.until>performance.now());
+  $('memorySummary').textContent='空间记忆 · '+memoryEntries.length+' 条观察记录';
+  const list=$('memoryEntries');
+  list.replaceChildren();
+  for(const r of memoryEntries){
+    const a=document.createElement('a');
+    a.href='/snapshots/'+encodeURIComponent(r.snap);
+    a.target='_blank';a.rel='noopener';
+    const pos=r.estimated_target_xy?' · 目标估计 ('+r.estimated_target_xy.join(', ')+') m':
+      ' · 观察点 ('+r.observer_xy.map(x=>x.toFixed(2)).join(', ')+') m';
+    const label=r.target==='cup'?'杯子':'瓶子';
+    a.textContent=r.station+' · '+label+' · '+(r.status==='confirmed'?'双帧确认':'本帧未见')+
+      ' · '+new Date(r.observed_at*1000).toLocaleTimeString()+' #'+r.audit_seq+pos;
+    list.append(a);
+  }
+}
+setInterval(()=>{if(memoryEntries.some(r=>r.until<=performance.now()))renderMemory();},1000);
 function renderChainEvent(ev){
+  const ranking=ev.kind==='记忆选路'?ev.data:(ev.kind==='重规划'&&ev.data?.passed?ev.data.ranking:null);
+  if(ranking){
+    $('memoryRoute').textContent=(ev.kind==='记忆选路'?'初始选路 · ':'剩余路线 · ')+ranking.order.join(' → ');
+    $('spatialMemory').open=true;
+  }
   if(ev.kind==='视觉审计' && ev.data && ev.snap) renderAuditFrame(ev);
   if(ev.kind==='视觉决策' && ev.data){
     const d=ev.data;
@@ -777,6 +814,7 @@ function renderChainEvent(ev){
     $('missionResult').dataset.status=ev.status;
   }
   if (ev.kind === '指令') {
+    $('memoryRoute').textContent='';
     $('auditTrail').replaceChildren();
     $('vlmBox').textContent='等待本次任务的视觉证据';
     photoOnlyNext=false;
@@ -902,6 +940,16 @@ function drawMap(){
   if (trail.length>1){ const n=trail.length;
     for(let i=1;i<n;i++){ mctx.strokeStyle=`rgba(95,227,235,${0.15+0.7*i/n})`; mctx.lineWidth=2;
       mctx.beginPath(); mctx.moveTo(W2X(trail[i-1].x),W2Y(trail[i-1].y)); mctx.lineTo(W2X(trail[i].x),W2Y(trail[i].y)); mctx.stroke(); } }
+  if($('spatialMemory').open && !$('spatialMemory').hidden){
+    mctx.save();mctx.setLineDash([5,3]);mctx.lineWidth=2;
+    for(const entry of memoryEntries){
+      if(entry.status!=='confirmed')continue;
+      const [x,y]=entry.observer_xy;
+      mctx.strokeStyle='#60efc4';mctx.beginPath();
+      mctx.arc(W2X(x),W2Y(y),18,0,2*Math.PI);mctx.stroke();
+    }
+    mctx.restore();
+  }
   // 机器人：发光底盘圆 + 航向箭头 + 航向线
   const rc = estop ? '#FF5A60' : '#FFFFFF', rg = estop ? 'rgba(229,72,77,.9)' : 'rgba(63,193,201,.9)';
   mctx.save(); mctx.translate(W2X(pose.x),W2Y(pose.y)); mctx.rotate(-pose.th);
@@ -1086,6 +1134,11 @@ function applyArena(d){
   $('patrolAB').hidden=!!focus || !d.zones.A || !d.zones.B;
   $('visualHere').hidden=!d.visual_agent || !!focus;
   $('visualAB').hidden=!d.visual_agent || $('patrolAB').hidden;
+  const stations=ZONES.map(z=>z.name).filter(n=>/^[A-Z]$/.test(n));
+  $('visualAuto').hidden=!d.visual_agent || !!focus || stations.length<2;
+  $('visualAuto').textContent=stations.join('、')+' 自主寻瓶';
+  $('visualAuto').dataset.text='视觉寻物：自主在'+stations.join('点、')+'点找瓶子，拍照复核';
+  $('spatialMemory').hidden=!d.visual_agent;
   $('areaSearch').hidden=!!focus || ZONES.length<2;
   if (Object.hasOwn(d.zones,'B')) $('areaSearch').dataset.text='从B区开始全场找红色水杯，拍照';
   $('zoneLegend').textContent=Object.keys(d.zones).map(z=>z+'区').join(' / ');
@@ -1134,6 +1187,10 @@ if (LIVE){
   }, ()=>sock.connected && document.visibilityState==='visible' && cameraSource!=='simulated' && cameraSource!=='unknown');
   setInterval(()=>camera.tick(),200);
   sock.on('arena', applyArena);
+  sock.on('visual_memory',d=>{
+    memoryEntries=d.entries.map(r=>({...r,until:performance.now()+(r.expires_at-d.now)*1000}));
+    renderMemory();
+  });
   sock.on('model_status',renderModelStatus);
   sock.on('disconnect', reason=> {streams.clear();camera.stamp='';heartbeat.reset();$('linkStatus').textContent='已断开：'+reason;releaseInFlight=false;controlError='与服务断开，已停止监听；请检查SSH连接';renderControl({operator:false,estop:true,release_ready:false});renderVoice({enabled:false,available:false});addEvent('safe','看板','与桥接服务断开：'+reason,'fail');});
   sock.on('voice', renderVoice);
