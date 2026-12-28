@@ -41,7 +41,8 @@ CONTROL_MESSAGES = {
 }
 
 
-def create_runtime(cfg, robot, mode="mock", root=ROOT, camera_preview=None, voice_listener=None):
+def create_runtime(cfg, robot, mode="mock", root=ROOT, camera_preview=None, voice_listener=None,
+                   visual_observer=None):
     if camera_preview is not None and mode != "mock":
         raise ValueError("USB预览仅用于孪生模式；实车使用ROS相机")
     root = Path(root)
@@ -64,6 +65,7 @@ def create_runtime(cfg, robot, mode="mock", root=ROOT, camera_preview=None, voic
 
     chain = EvidenceChain(str(runtime_dir / "chain.jsonl"), lambda ev: ui("chain", ev))
     mission = Mission(cfg, robot, chain, ui, Planner(cfg, root=str(root)))
+    mission.visual_observer = visual_observer
     submit_lock = threading.RLock()
     pending = False
     voice = None
@@ -204,6 +206,7 @@ def create_runtime(cfg, robot, mode="mock", root=ROOT, camera_preview=None, voic
     @sio.on("connect")
     def connect(auth=None):
         arena = dict(cfg["arena"])
+        arena["visual_agent"] = visual_observer is not None
         arena["freeze_after_s"] = min(.7, cfg.get("exhibit", {}).get("freeze_after_s", .7))
         arena["search_direction"] = cfg.get("real", {}).get("search_direction", "counterclockwise")
         if arena.get("task_focus"):
@@ -431,12 +434,21 @@ def main():
     parser.add_argument("--host", help="默认0.0.0.0；真实USB预览仅允许127.0.0.1")
     parser.add_argument("--port", type=int, default=5000)
     parser.add_argument("--speed", type=float, default=.25)
+    parser.add_argument("--vlm-agent", action="store_true", help="启用 ROS 同帧视觉寻物，只使用本机 VLM 服务")
     parser.add_argument("--camera-preview", action="store_true", help="孪生看板显示真实USB视频；不改变模拟感知与运动，仅本机监听")
     parser.add_argument("--camera-device", help="USB视频设备；默认读取配置real.camera_device")
     parser.add_argument("--voice",action="store_true",help="车端离线语音；看板开启监听后才采集麦克风，仅本机监听")
     parser.add_argument("--voice-model",default=str(ROOT.parent/"models/vosk-model-small-cn-0.22"))
     parser.add_argument("--voice-device",default="plughw:CARD=Camera,DEV=0",help="ALSA采集设备，默认使用相机麦克风")
     args = parser.parse_args()
+    observer = None
+    if args.vlm_agent:
+        if not args.ros or args.host not in (None, "127.0.0.1"):
+            parser.error("--vlm-agent 需要 --ros 且只允许本机监听。录像请用 python -m vlm.replay")
+        args.host = "127.0.0.1"
+        from vlm.observer import LocalObserver
+        from vlm.core import settings
+        observer = LocalObserver(settings())
     if args.ros and args.camera_preview:
         parser.error("实车模式使用ROS相机，不需要--camera-preview")
     if (args.camera_preview or args.voice) and args.host not in (None, "127.0.0.1"):
@@ -461,7 +473,8 @@ def main():
         if args.voice:
             from voice.listener import VoiceListener
             voice_listener = VoiceListener(args.voice_model,args.voice_device)
-        app, sio, runtime = create_runtime(cfg, robot, mode, camera_preview=camera_preview,voice_listener=voice_listener)
+        app, sio, runtime = create_runtime(cfg, robot, mode, camera_preview=camera_preview,
+                                           voice_listener=voice_listener, visual_observer=observer)
     except Exception:
         if voice_listener:
             voice_listener.close()

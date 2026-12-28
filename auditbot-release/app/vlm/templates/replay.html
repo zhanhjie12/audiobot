@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AuditBot · 视觉寻物回放</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f1f6f5;color:#142f41;font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1220px;padding:28px 4%;margin:auto}
+header,section{margin-bottom:28px}
+h1,h2,p{margin:0 0 8px}
+h1{font-size:clamp(22px,3vw,32px)}
+h2{font-size:19px}
+.head,footer{display:flex;align-items:center;gap:12px;justify-content:space-between;flex-wrap:wrap}
+small,footer{color:#516779;font-size:13px}
+strong,a{color:#006e62}
+b{background:#dbf2e9;color:#006451;border-radius:6px;padding:4px 10px}
+.warn{background:#fff0dc;color:#85420c}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(234px,100%),1fr));gap:14px;margin:14px 0}
+article{background:white;border:1px solid #d7e3e1;border-radius:12px;overflow:hidden;overflow-wrap:anywhere}
+img{width:100%;aspect-ratio:16/9;display:block;object-fit:contain;background:#0e2736}
+.body{padding:14px}
+.body small{display:block;margin-bottom:6px}
+footer{border-bottom:1px solid #c9dad7;padding-bottom:18px}
+a{margin-right:8px}
+</style>
+<main>
+<header>
+<div class="head"><strong>AuditBot　/　{{ model }}</strong><b class="{{ 'warn' if passed != cases|length }}">{{ passed }} / {{ cases|length }} 场景通过</b></div>
+<h1>视觉寻物 · 执行与复核</h1>
+<p>录像抽帧与本地模型推理，导航使用数字孪生，检测器由人工标签模拟。点位为仿真映射，时间为各原片秒数。</p>
+</header>
+{% for case in cases %}
+<section>
+<div class="head"><h2>{{ loop.index }}　{{ case.instruction }}</h2>
+<b class="{{ 'warn' if not case.passed or not case.mission_success }}">{{ '测试失败' if not case.passed else ('已确认' if case.mission_success else '按预期拦截') }}</b></div>
+{% if case.case=='dropout' %}<p>故障注入 · 从复核帧的检测结果中移除瓶子，检查模型能否单独触发成功。</p>{% endif %}
+<div class="grid">
+{% for f in case.frames %}
+<article>
+<img src="{{ case.case }}/{{ f.snap }}" alt="{{ f.source }} {{ f.second }} 秒">
+<div class="body">
+<small>{{ f.source }}　{{ f.second }} s {{ ' · 注入漏检' if f.fault }}</small>
+{% if f.event %}<p><strong>{{ f.event.msg }}</strong></p>{% endif %}
+{% if f.audit %}<p>{{ f.audit.vlm.answer }}</p>
+<small>模拟检测 · {{ f.audit.labels|join(' / ') or '无' }}　<br>模型耗时 · {{ f.audit.vlm.latency_ms }} ms</small>
+{% else %}未取得有效审计{% endif %}
+</div>
+</article>
+{% endfor %}
+</div>
+<footer><span>{{ case.summary }}</span><span><a href="{{ case.case }}/result.json">决策 JSON</a><a href="{{ case.case }}/chain.jsonl">证据链</a></span></footer>
+</section>
+{% endfor %}
+</main>
+</html>

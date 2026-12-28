@@ -35,6 +35,10 @@ def setup(context):
     safety = ExecuteProcess(cmd=["python3", str(ROOT / "safety/safety_gate_node.py"), "--config", config], output="screen")
     camera = ExecuteProcess(cmd=["python3", str(ROOT / "sensors/usb_camera_node.py"), "--device", cfg["real"]["camera_device"]], output="screen")
     brain_cmd = ["python3", "-m", "bridge.web_bridge", "--ros", "--config", config]
+    if LaunchConfiguration("vlm_agent").perform(context).lower() == "true":
+        if not cfg["real"].get("detector_model"):
+            raise RuntimeError("视觉寻物需要配置独立检测器 real.detector_model")
+        brain_cmd.append("--vlm-agent")
     if LaunchConfiguration("voice").perform(context).lower()=="true":
         brain_cmd.extend(["--voice", "--host", "127.0.0.1"])
     brain = ExecuteProcess(cmd=brain_cmd, cwd=str(ROOT), output="screen")
@@ -94,4 +98,5 @@ def setup(context):
 
 def generate_launch_description():
     return LaunchDescription([DeclareLaunchArgument("config", default_value=str(ROOT / "brain/config.yaml")),
+        DeclareLaunchArgument("vlm_agent", default_value="false", choices=["true", "false"]),
         DeclareLaunchArgument("map"), DeclareLaunchArgument("voice", default_value="false"), OpaqueFunction(function=setup)])

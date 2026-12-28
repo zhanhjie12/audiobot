@@ -1,5 +1,7 @@
 # AuditBot · 室内巡检与寻物机器人
 
+**VLM 第二阶段**　[运行录像闭环测试、接入 ROS 相机和任务看板](auditbot-release/docs/VLM_AGENT.md) · 指定路线寻物，双帧复核后提前结束搜索。
+
 **VLM 第一阶段**　[启动视觉看板、用实车录像抽帧评测](auditbot-release/docs/VLM.md) · 支持图片提问、结构化结果和 JSON 下载，无需接车。
 
 ## 实车联调先看这里

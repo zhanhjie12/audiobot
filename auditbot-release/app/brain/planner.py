@@ -20,6 +20,7 @@ from brain.basic_commands import NUMBER, number_value, parse_basic_instruction
 from brain.gate import check_plan
 from brain.replanner import arena_search
 from brain.inspection import inspection_plan
+from brain.visual_task import visual_task
 
 SKILL_DOC = """可用技能（只能用这些，参数名必须一致）：
 - go_to(x: float, y: float)              到配置中的 map 坐标点，必须在围栏内，不得猜测点位
@@ -110,6 +111,11 @@ class Planner:
             self.last_source = "offline"
             self.last_latency = time.time() - t0
             return [], blocked
+        visual = visual_task(instruction, self.cfg)
+        if visual:
+            self.last_source = "offline"
+            self.last_latency = time.time() - t0
+            return visual.plan, visual.reason
         patrol = inspection_plan(instruction, self.cfg)
         if patrol is not None:
             self.last_source = "offline"
@@ -222,6 +228,9 @@ class Planner:
         blocked = self._coordinate_rejection(instruction)
         if blocked:
             return [], blocked
+        visual = visual_task(instruction, self.cfg)
+        if visual:
+            return visual.plan, visual.reason
         patrol = inspection_plan(instruction, self.cfg)
         if patrol is not None:
             return patrol[1], patrol[2]

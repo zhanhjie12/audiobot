@@ -16,7 +16,7 @@ SAMPLES = [
 ]
 
 
-def extract(board, vehicle, output):
+def check_sources(board, vehicle):
     sources = {"看板侧": (board, 1920, 1080), "实车侧": (vehicle, 1280, 720)}
     for path, w, h in sources.values():
         if not path.is_file():
@@ -27,6 +27,11 @@ def extract(board, vehicle, output):
         stream = json.loads(data)["streams"][0]
         if (stream["width"], stream["height"], stream["avg_frame_rate"]) != (w, h, "30/1"):
             raise ValueError(f"{path.name} 与原片规格不符，请核对裁剪区域和帧率")
+    return sources
+
+
+def extract(board, vehicle, output):
+    sources = check_sources(board, vehicle)
     output.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(dir=output) as tmp:
         for key, _, source, seconds, (x, y, w, h) in SAMPLES:

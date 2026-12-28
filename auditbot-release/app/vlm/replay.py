@@ -1,0 +1,169 @@
+"""Run the production planner and mission on recorded images with simulated motion."""
+import argparse
+from dataclasses import dataclass
+from datetime import datetime
+import json
+import math
+from pathlib import Path
+import subprocess
+
+from jinja2 import Environment, FileSystemLoader
+
+from brain.chain import EvidenceChain, verify_file
+from brain.configuration import APP_ROOT, load_config
+from brain.mission import Mission
+from brain.planner import Planner
+from bridge.mock_robot import MockRobot
+from .core import ModelError
+from .extract import VIEW, check_sources
+from .local import worker
+from .observer import LocalObserver
+
+
+@dataclass(frozen=True)
+class Frame:
+    station: str
+    second: float
+    labels: tuple
+    fault: bool = False
+
+
+# These annotations stand in for /detections only. The model sees only JPEG pixels.
+A = Frame("A", 34.5, ("bottle",))
+CASES = {
+    "route": ("视觉寻物：依次去A点、B点、C点找杯子，拍照复核",
+              [A, Frame("B", 65.5, ("bottle",)), Frame("C", 118, ("cup", "bottle")),
+               Frame("C", 119, ("cup", "bottle"))], ["advance", "advance", "verify", "confirmed"]),
+    "early": ("视觉寻物：去A点和B点找瓶子，拍照复核",
+              [A, Frame("A", 35.5, ("bottle",))], ["verify", "confirmed"]),
+    "dropout": ("视觉寻物：原地找瓶子，拍照复核",
+                [Frame("原地", 36, ("cup", "bottle", "robot")),
+                 Frame("原地", 37, ("cup", "robot"), fault=True)], ["verify", "unconfirmed"]),
+}
+
+
+class ReplayRobot(MockRobot):
+    def __init__(self, cfg, folder, video, frames):
+        super().__init__(cfg, str(folder), speed=5)
+        self.video = video
+        self.frames = frames
+        self.used = []
+        self.visits = []
+
+    def prepare_search(self):
+        if not self.video.is_file() or len(self.used) >= len(self.frames):
+            raise RuntimeError("录像无可用新帧")
+
+    def go_to(self, x, y):
+        self.visits.append([x, y])
+        return super().go_to(x, y)
+
+    def inspection_stamp(self, snap):
+        return self.used[-1]["second"] if self.used[-1]["snap"] == snap else None
+
+    def capture_inspection(self):
+        self.prepare_search()
+        if not self.confirm_stopped() or self.estopped():
+            raise RuntimeError("孪生未停车")
+        frame = self.frames[len(self.used)]
+        if self.used and frame.second <= self.used[-1]["second"]:
+            raise RuntimeError("回放时间未递增")
+        full = frame.station == "原地"
+        if not full:
+            zone = self.cfg["arena"]["zones"][frame.station]
+            if math.hypot(self.x-zone["x"]-zone["w"]/2, self.y-zone["y"]-zone["h"]/2) >= .05:
+                raise RuntimeError("回放帧和实际到达的孪生站点不匹配")
+        name = f"frame_{len(self.used)+1}_{frame.second}.jpg"
+        dest = Path(self.snapshot_dir) / name
+        x, y, w, h = VIEW
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-ss", str(frame.second),
+                        "-i", str(self.video.resolve()), "-frames:v", "1", "-vf",
+                        "null" if full else f"crop={w}:{h}:{x}:{y}", "-q:v", "1", str(dest)],
+                       check=True, timeout=25)
+        if not dest.is_file() or not dest.stat().st_size:
+            raise RuntimeError("录像时长不足")
+        self._remember_frame(name, [{"cls": label, "conf": 1.0, "source_stamp": frame.second,
+                                     "source": "manual_simulation", "fault": frame.fault}
+                                    for label in frame.labels])
+        self.used.append({"snap": name, "second": frame.second, "fault": frame.fault,
+                          "source": "实车侧全景" if full else "看板侧相机"})
+        return name
+
+
+def run_case(case, cfg, observer, video, root):
+    instruction, frames, expected = CASES[case]
+    folder = root / case
+    folder.mkdir(parents=True, exist_ok=False)
+    robot = ReplayRobot(cfg, folder, video, frames)
+    chain = EvidenceChain(str(folder / "chain.jsonl"))
+    mission = Mission(cfg, robot, chain, lambda *_: None, Planner(cfg, root=str(folder)))
+    mission.visual_observer = observer
+    ok = mission.run(instruction, allow_online=False)
+    decisions = mission.visual.decisions
+    actions = [item["action"] for item in decisions]
+    positive = case != "dropout"
+    reports = list(folder.glob("*_mission_report.json"))
+    valid_chain = verify_file(chain.path)["ok"]
+    events = [json.loads(line) for line in Path(chain.path).read_text(encoding="utf8").splitlines()]
+    audits = [e["data"] for e in events if e["kind"] == "视觉审计"]
+    fault_checked = (positive or bool(audits and "bottle" in audits[-1]["claims"]
+                                     and "bottle" not in audits[-1]["labels"]
+                                     and audits[-1]["verdict"] == "conflict"))
+    passed = (actions == expected and ok == positive and robot.estopped() != positive
+              and fault_checked and len(audits) == len(frames)
+              and all(a["source"] == "vlm" and a["simulated"] for a in audits)
+              and len(robot.visits) == {"route": 3, "early": 1, "dropout": 0}[case]
+              and len(reports) == int(positive) and valid_chain
+              and len({d["image_sha256"] for d in decisions}) == len(frames))
+    result = {"case": case, "instruction": instruction, "passed": passed, "mission_success": ok,
+              "chain_valid": valid_chain, "simulated_navigation": robot.visits,
+              "frames": robot.used, "decisions": decisions, "estop": robot.estopped()}
+    (folder / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf8")
+    print(case, actions, "PASS" if passed else "FAIL", flush=True)
+    if not passed:
+        print(Path(chain.path).read_text(encoding="utf8").splitlines()[-1][:320], flush=True)
+    return result
+
+
+def render_report(root, results, model):
+    env = Environment(loader=FileSystemLoader(Path(__file__).parent / "templates"), autoescape=True)
+    cases = []
+    for result in results:
+        path = root / result["case"] / "chain.jsonl"
+        events = [json.loads(s) for s in path.read_text(encoding="utf8").splitlines()]
+        decisions = {e["snap"]: e for e in events if e["kind"] == "视觉决策"}
+        audits = {e["snap"]: e["data"] for e in events if e["kind"] == "视觉审计"}
+        frames = [{**f, "event": decisions.get(f["snap"]), "audit": audits.get(f["snap"])}
+                  for f in result["frames"]]
+        cases.append({**result, "frames": frames, "summary": events[-1]["msg"]})
+    html = env.get_template("replay.html").render(cases=cases, model=model,
+                                                passed=sum(c["passed"] for c in cases))
+    (root / "index.html").write_text(html, encoding="utf8")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bundle", type=Path, required=True)
+    parser.add_argument("--board", type=Path, required=True)
+    parser.add_argument("--vehicle", type=Path, required=True)
+    parser.add_argument("--out", type=Path, default=Path("runtime/vlm-replay"))
+    args = parser.parse_args()
+    try:
+        check_sources(args.board, args.vehicle)
+        root = args.out.resolve() / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        print("仿真导航及人工标注检测，实际模型推理。记录目录", root, flush=True)
+        cfg = load_config(APP_ROOT / "brain/config.yaml")
+        with worker(args.bundle.resolve()) as model:
+            observer = LocalObserver(model)
+            results = [run_case(k, cfg, observer, args.vehicle if k == "dropout" else args.board, root)
+                       for k in CASES]
+        render_report(root, results, model.model)
+        print(root / "index.html", flush=True)
+        if not all(item["passed"] for item in results):
+            raise SystemExit(1)
+    except (RuntimeError, ValueError, OSError, ModelError, subprocess.SubprocessError) as exc:
+        parser.error(str(exc))
+
+
+if __name__ == "__main__":
+    main()

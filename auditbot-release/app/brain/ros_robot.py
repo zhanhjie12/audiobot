@@ -966,10 +966,17 @@ class RosRobot(Node):
             self.zero()
             sample = self._visual_sample()
             if sample and sample[0] > after and self.latest_jpeg():
-                return self._save_visual_snapshot("inspection", {
+                snap = self._save_visual_snapshot("inspection", {
                     "stamp": sample[0], "jpg": sample[2], "detections": sample[3]})
+                self._inspection_frame = (snap, sample[0])
+                return snap
             time.sleep(.05)
         raise FeedbackUnavailable("未收到停车后的同帧图片与检测结果")
+
+    def inspection_stamp(self, snap):
+        # Empty Detection2DArray frames have no individual box to carry the stamp.
+        name, stamp = getattr(self, "_inspection_frame", (None, None))
+        return stamp if name == snap else None
 
     def capture(self, name):
         detections = self.detections()

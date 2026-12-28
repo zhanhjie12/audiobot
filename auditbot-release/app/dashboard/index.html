@@ -369,6 +369,8 @@ body.video #timelinePanel .panel-resize::after{border-left:2px solid currentColo
         <button type="button" data-text="返回起点" title="导航返回S点">返回S点</button>
         <button type="button" data-task="cup" data-text="找杯子" data-scan-text="到A区中心，巡视后找到杯子，停车拍照" title="从当前位置旋转搜索杯子，发现后停车拍照">原地找杯子</button>
         <button type="button" id="patrolAB" data-zone="B" data-text="依次去 A 点和 B 点，各拍一张照片，汇报每处看到了什么">A、B 巡检</button>
+        <button type="button" hidden id="visualHere" data-text="视觉寻物：原地找杯子，拍照复核">原地双帧复核</button>
+        <button type="button" hidden id="visualAB" data-text="视觉寻物：去A点和B点找瓶子，拍照复核">A、B 视觉寻瓶</button>
         <button type="button" hidden id="areaSearch" data-text="全场找红色水杯，拍照" title="依次访问已登记的搜索区，最多重规划两次">全场找红杯</button>
         <button type="button" data-text="前进10厘米" title="填入相对前进任务">前进10cm</button>
         <button type="button" data-text="左转30度" title="填入相对左转任务">左转30°</button>
@@ -754,6 +756,12 @@ function renderAuditFrame(ev){
 }
 function renderChainEvent(ev){
   if(ev.kind==='视觉审计' && ev.data && ev.snap) renderAuditFrame(ev);
+  if(ev.kind==='视觉决策' && ev.data){
+    const d=ev.data;
+    $('missionResult').textContent=ev.msg+' · 审计 #'+d.audit_seq+
+      (d.next_station?' → '+d.next_station+' 点':'')+
+      (d.candidate_seq?' · 候选 #'+d.candidate_seq:'');
+  }
   if (ev.kind === '重规划' && ev.data) {
     const d=ev.data, panel=$('replanInfo');
     photoOnlyNext=d.passed && d.failure.code==='PHOTO_UNCONFIRMED';
@@ -1071,6 +1079,8 @@ function applyArena(d){
     button.hidden=focus?button.dataset.task!==focus.object:!!button.dataset.zone&&!Object.hasOwn(d.zones,button.dataset.zone);
   });
   $('patrolAB').hidden=!!focus || !d.zones.A || !d.zones.B;
+  $('visualHere').hidden=!d.visual_agent || !!focus;
+  $('visualAB').hidden=!d.visual_agent || $('patrolAB').hidden;
   $('areaSearch').hidden=!!focus || ZONES.length<2;
   if (Object.hasOwn(d.zones,'B')) $('areaSearch').dataset.text='从B区开始全场找红色水杯，拍照';
   $('zoneLegend').textContent=Object.keys(d.zones).map(z=>z+'区').join(' / ');
