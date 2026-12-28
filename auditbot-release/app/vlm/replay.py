@@ -6,6 +6,7 @@ import json
 import math
 from pathlib import Path
 import subprocess
+import time
 
 from jinja2 import Environment, FileSystemLoader
 
@@ -16,8 +17,9 @@ from brain.planner import Planner
 from bridge.mock_robot import MockRobot
 from .core import ModelError
 from .extract import VIEW, check_sources
-from .local import worker
+from .local import BACKENDS, worker
 from .observer import LocalObserver
+from .metrics import summarize
 
 
 @dataclass(frozen=True)
@@ -125,7 +127,7 @@ def run_case(case, cfg, observer, video, root):
     return result
 
 
-def render_report(root, results, model):
+def render_report(root, results, model, metrics):
     env = Environment(loader=FileSystemLoader(Path(__file__).parent / "templates"), autoescape=True)
     cases = []
     for result in results:
@@ -136,7 +138,7 @@ def render_report(root, results, model):
         frames = [{**f, "event": decisions.get(f["snap"]), "audit": audits.get(f["snap"])}
                   for f in result["frames"]]
         cases.append({**result, "frames": frames, "summary": events[-1]["msg"]})
-    html = env.get_template("replay.html").render(cases=cases, model=model,
+    html = env.get_template("replay.html").render(cases=cases, model=model, metrics=metrics,
                                                 passed=sum(c["passed"] for c in cases))
     (root / "index.html").write_text(html, encoding="utf8")
 
@@ -144,6 +146,8 @@ def render_report(root, results, model):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle", type=Path, required=True)
+    parser.add_argument("--backend", choices=BACKENDS, default="auto")
+    parser.add_argument("--deadline-ms", type=int, help="回放帧时限。默认 GPU 5000，CPU 30000")
     parser.add_argument("--board", type=Path, required=True)
     parser.add_argument("--vehicle", type=Path, required=True)
     parser.add_argument("--out", type=Path, default=Path("runtime/vlm-replay"))
@@ -153,11 +157,23 @@ def main():
         root = args.out.resolve() / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         print("仿真导航及人工标注检测，实际模型推理。记录目录", root, flush=True)
         cfg = load_config(APP_ROOT / "brain/config.yaml")
-        with worker(args.bundle.resolve()) as model:
+        info = {}
+        start = time.monotonic()
+        with worker(args.bundle.resolve(), args.backend, info=info) as model:
+            info.update(model=model.model, startup_ms=round((time.monotonic() - start) * 1000))
+            budget = args.deadline_ms if args.deadline_ms is not None else (
+                5000 if info["backend"] == "vulkan" else 30000)
+            if not 1 <= budget <= 120000:
+                parser.error("无效的帧时限")
+            cfg["brain"]["visual_frame_timeout_s"] = budget / 1000
             observer = LocalObserver(model)
+            info.update(deadline_ms=budget, warmup_ms=observer.warmup())
+            print("模型预热完成", info, flush=True)
             results = [run_case(k, cfg, observer, args.vehicle if k == "dropout" else args.board, root)
                        for k in CASES]
-        render_report(root, results, model.model)
+        metrics = summarize(root, results, info)
+        render_report(root, results, model.model, metrics)
+        print("推理耗时", metrics.get("inference"), flush=True)
         print(root / "index.html", flush=True)
         if not all(item["passed"] for item in results):
             raise SystemExit(1)

@@ -1,6 +1,10 @@
 """Task inference uses only the configured loopback VLM, never a planner credential."""
 import json
+import io
+import time
 from urllib import request
+
+from PIL import Image
 
 from .core import DEFAULT_QUESTION, NoRedirect, infer, local, prepare
 
@@ -24,10 +28,21 @@ class LocalObserver:
         if not any(m.get("id") == self.cfg.model for m in models):
             raise RuntimeError("本地视觉模型未就绪或名称不符")
 
-    def observe(self, path):
-        record = infer(self.cfg, prepare(path.read_bytes()), self.question)
+    def observe(self, source):
+        raw = source if isinstance(source, bytes) else source.read_bytes()
+        record = infer(self.cfg, prepare(raw), self.question)
         result = record.pop("result")
         return {**result, **record, "source": "vlm"}
+
+    def warmup(self):
+        """Exercise both common vision shapes without sending a recorded/test frame."""
+        self.preflight()
+        started = time.monotonic()
+        for width in (640, 1024):
+            buf = io.BytesIO()
+            Image.new("RGB", (width, width * 9 // 16), "#808080").save(buf, "JPEG")
+            infer(self.cfg, prepare(buf.getvalue()), self.question)
+        return round((time.monotonic() - started) * 1000)
 
 
 if __name__ == "__main__":
@@ -41,7 +56,7 @@ if __name__ == "__main__":
     if not config["real"].get("detector_model"):
         parser.error("视觉寻物需要配置独立检测器 real.detector_model")
     try:
-        LocalObserver(settings()).preflight()
+        elapsed = LocalObserver(settings()).warmup()
     except Exception:
         parser.error("本地模型自检失败，检查回环地址、模型名及授权")
-    print("VLM 接口可用，检测器路径已配置。运行时仍需验证相机、同帧检测和底盘反馈。")
+    print(f"模型双尺寸预热通过，耗时 {elapsed} ms。运行时仍需验证相机、同帧检测和底盘反馈。")

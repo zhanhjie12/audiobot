@@ -28,6 +28,10 @@ a{margin-right:8px}
 <header>
 <div class="head"><strong>AuditBot　/　{{ model }}</strong><b class="{{ 'warn' if passed != cases|length }}">{{ passed }} / {{ cases|length }} 场景通过</b></div>
 <h1>视觉寻物 · 执行与复核</h1>
+<p><strong>{{ metrics.device }}</strong>　加载 {{ metrics.startup_ms }} ms　预热 {{ metrics.warmup_ms }} ms　时限 {{ metrics.deadline_ms }} ms</p>
+{% if metrics.passed %}
+<p>推理中位数 <strong>{{ metrics.inference.median_ms }} ms</strong>　P95 <strong>{{ metrics.inference.p95_ms }} ms</strong>　取帧返回至决策 P95 <strong>{{ metrics.frame.p95_ms }} ms</strong>　<a href="performance.json">性能明细</a></p>
+{% endif %}
 <p>录像抽帧与本地模型推理，导航使用数字孪生，检测器由人工标签模拟。点位为仿真映射，时间为各原片秒数。</p>
 </header>
 {% for case in cases %}

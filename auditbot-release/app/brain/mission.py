@@ -19,6 +19,7 @@ from .gate import check_plan
 from .planner import Planner
 from .inspection import cross_check, inspection_plan, target_location
 from .visual_task import NAMES, visual_task
+from .visual_deadline import VisualDeadline
 from .replanner import MAX_REPLANS, Recovery, arena_search, usable_charge
 from .basic_commands import is_stop_instruction
 from .relative_motion import forward_progress, path_inside, search_rotation_sign
@@ -56,6 +57,7 @@ class Mission:
         self._stop_event = threading.Event()
         self.operator_ready = None
         self.visual_observer = None
+        self.visual_deadline = VisualDeadline()
         self.visual = None
 
     # ---------- 工具 ----------
@@ -210,9 +212,10 @@ class Mission:
                 error = "检测器未登记目标类别"
             else:
                 try:
+                    self.visual_deadline.configure(self.cfg["brain"].get("visual_frame_timeout_s", 5))
                     self.visual_observer.preflight()
                 except Exception:
-                    error = "本机模型自检失败，请检查服务和模型名称"
+                    error = "视觉自检失败，请检查帧时限、服务空闲状态和模型名称"
             if error:
                 self.ev("brain", "守门层", error + "，未出发", "fail")
                 self.ui("ground", {"rows": [{"a": "视觉寻物", "b": error, "c": "未出发", "cls": "bad"}],
@@ -562,7 +565,7 @@ class Mission:
             self.vlm_calls += 1
             start = time.monotonic()
             if self.visual:
-                out = self.visual_observer.observe(file)
+                out = self.visual_deadline.observe(self.visual_observer, file, self._visual_guard)
                 digest = out["image_sha256"]
                 if digest in self.visual_hashes:
                     raise RuntimeError("模型输入与先前照片完全相同，拒绝复用旧证据")
@@ -586,9 +589,14 @@ class Mission:
                         "ok" if audit["verdict"] == "consistent" else "warn", snap, data=audit)
         return dict(audit, seq=event["seq"])
 
-    def _visual_pose(self):
+    def _visual_guard(self):
         self._require_ready()
-        if not self.robot.confirm_stopped():
+        if not getattr(self.robot, "simulated", False):
+            self.robot.prepare_search()
+
+    def _visual_pose(self, *, check_stop=True):
+        self._require_ready()
+        if check_stop and not self.robot.confirm_stopped():
             raise RuntimeError("视觉决策前未确认停车")
         pose = self.robot.pose()[:2]
         if not all(math.isfinite(v) for v in pose):
@@ -606,22 +614,29 @@ class Mission:
                     "recapture": "证据冲突或不确定，申请原地复拍", "not_found": "指定范围内未确认目标",
                     "unconfirmed": "复核未通过，停止搜索", "confirmed": "双帧确认，取消后续导航"}
         for verifying in (False, True):
-            self._visual_pose()
+            # capture_inspection already waits for quiet odometry before choosing a new frame.
+            self._visual_pose(check_stop=False)
             if self.vlm_calls + (1 if verifying else 2) > self.cfg["brain"]["vlm_max_calls"]:
                 raise RuntimeError("视觉调用额度不足")
+            capture_start = time.monotonic()
             snap = self.robot.capture_inspection()
+            capture_ms = round((time.monotonic() - capture_start) * 1000)
             stamp = self.robot.inspection_stamp(snap)
             if (type(stamp) not in (int, float) or not math.isfinite(stamp) or stamp <= 0
                     or self.visual_stamp is not None and stamp <= self.visual_stamp):
                 raise RuntimeError("拍摄时间缺失或倒退，拒绝使用旧帧")
             self.visual_stamp = stamp
-            pose = self._visual_pose()
+            age = getattr(self.robot, "inspection_age", None)
+            self.visual_deadline.start(age(snap) if age else 0)
+            pose = self._visual_pose(check_stop=False)
             audit = self._audit_frame(snap, self.visual_observer.question, task.station)
-            if not getattr(self.robot, "simulated", False):
-                self.robot.prepare_search()
             self._visual_pose()
+            self._visual_guard()
+            frame_ms = round(self.visual_deadline.elapsed() * 1000)
             action = task.decide(audit, verifying)
             decision = {"action": action, "target": task.target, "station": task.station,
+                        "capture_ms": capture_ms, "inference_ms": audit["vlm"].get("latency_ms"),
+                        "frame_ms": frame_ms, "frame_limit_ms": round(self.visual_deadline.limit * 1000),
                         "stage": "verify" if verifying else "observe", "audit_seq": audit["seq"],
                         "snap": snap, "image_sha256": audit["vlm"]["image_sha256"],
                         "pose": pose, "source_stamp": stamp, "simulated": getattr(self.robot, "simulated", False)}

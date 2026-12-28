@@ -115,6 +115,7 @@ brain:
   vlm_max_tokens: 1024
   temperature: 0
   plan_cache_dir: runtime/plan_cache      # 同一指令命中缓存：展位断网也能出计划
+  visual_frame_timeout_s: 5              # 视觉寻物：从相机源时间到决策，超时锁停
   vlm_max_calls: 100                      # 课程口径：VLM 课内上限每组 100 次
   detector_min_conf: 0.45                 # 杯子检测门槛45%；YOLO与任务验收共用，停车后仍需新帧确认。
 

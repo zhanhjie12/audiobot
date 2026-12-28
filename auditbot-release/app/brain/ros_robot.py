@@ -978,6 +978,9 @@ class RosRobot(Node):
         name, stamp = getattr(self, "_inspection_frame", (None, None))
         return stamp if name == snap else None
 
+    def inspection_age(self, snap):
+        return self.get_clock().now().nanoseconds / 1e9 - self.inspection_stamp(snap)
+
     def capture(self, name):
         detections = self.detections()
         jpg = self._det_image if detections else self.latest_jpeg()

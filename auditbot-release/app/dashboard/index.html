@@ -760,7 +760,8 @@ function renderChainEvent(ev){
     const d=ev.data;
     $('missionResult').textContent=ev.msg+' · 审计 #'+d.audit_seq+
       (d.next_station?' → '+d.next_station+' 点':'')+
-      (d.candidate_seq?' · 候选 #'+d.candidate_seq:'');
+      (d.candidate_seq?' · 候选 #'+d.candidate_seq:'')+
+      (Number.isFinite(d.frame_ms)?' · 帧龄 '+d.frame_ms+' / '+d.frame_limit_ms+' ms':'');
   }
   if (ev.kind === '重规划' && ev.data) {
     const d=ev.data, panel=$('replanInfo');
@@ -798,6 +799,10 @@ function renderChainEvent(ev){
   }
   if(ev.kind==='指令'||ev.kind==='汇报'||ev.kind==='停止请求'||(ev.status==='fail'&&['安全门','守门层'].includes(ev.kind))){
     $('missionResult').textContent=ev.kind==='指令'?'正在处理：'+(ev.data?.instruction??ev.msg):ev.msg;
+    const last=ev.data?.visual_decisions?.at(-1);
+    if(last && Number.isFinite(last.inference_ms)){
+      $('missionResult').textContent+=' · 末帧推理 '+last.inference_ms+' ms · 帧龄 '+last.frame_ms+' ms';
+    }
     $('missionResult').dataset.status=ev.status||'info';
   }
   // 看板只核三件可在前端核的事：序号连续、prev==上一条 hash、时间戳单调；内容哈希交裁判脚本。

@@ -1,5 +1,6 @@
 """Mission-level tests with synthetic, time-stamped camera/detector pairs."""
 import hashlib
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -228,3 +229,53 @@ def test_dashboard_opt_in_and_decision_feed(rig, tmp_path, enabled):
         assert decisions == (["verify", "confirmed"] if enabled else [])
     finally:
         client.disconnect()
+
+
+@pytest.mark.parametrize("reason", ["timeout", "camera", "operator", "cancel"])
+def test_blocked_model_cannot_delay_stop_or_receive_another_task(rig, reason):
+    release = threading.Event()
+    started = threading.Event()
+    rig.cfg["brain"]["visual_frame_timeout_s"] = .3 if reason == "timeout" else 5
+    rig.frame("bottle")
+
+    def stalled_http():
+        started.set()
+        release.wait(5)
+
+    rig.hook = stalled_http
+    thread = threading.Thread(target=rig.run)
+    thread.start()
+    try:
+        assert started.wait(2)
+        if reason == "camera":
+            rig.connected = False
+        elif reason == "operator":
+            rig.robot.operator_connected = False
+        elif reason == "cancel":
+            rig.m.cancel_pending()
+        thread.join(1.5)
+        assert not thread.is_alive() and rig.robot.estopped()
+        assert len(rig.visits) == 1 and not rig.actions()
+        with pytest.raises(RuntimeError, match="尚未结束"):
+            rig.m.visual_deadline.configure(5)
+    finally:
+        release.set()
+        thread.join(2)
+    rig.m.visual_deadline.pending.result(timeout=2)
+    assert not any(e["kind"] in ("视觉决策", "汇报") for e in rig.events)
+
+
+def test_stale_at_capture_never_reaches_model(rig):
+    rig.frame()
+    rig.robot.inspection_age = lambda _: 6
+    assert not rig.run(HERE)
+    assert rig.robot.estopped() and rig.m.visual_deadline.pending is None
+
+
+def test_latency_recorded_after_confirmation(rig):
+    rig.frame()
+    rig.frame()
+    assert rig.run(HERE)
+    for decision in rig.m.visual.decisions:
+        assert 0 <= decision["frame_ms"] < decision["frame_limit_ms"] == 5000
+        assert decision["capture_ms"] >= 0
