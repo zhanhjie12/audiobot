@@ -1,5 +1,7 @@
 # AuditBot：可审计的三层脑智能小车
 
+**VLM 视觉理解**　[本地模型、看板和实车视频评测](docs/VLM.md) · 第一阶段独立运行，仅读取图片，不下发运动指令。
+
 **接车入口**　[先看环境和联调步骤](field-test/README.md) · [离线预检](field-test/preflight.py) · [实车测试记录](field-test/实车测试记录.csv)
 
 本页及本目录下安装文档中的项目根目录均指 `auditbot-release/`。车端 Ubuntu 24.04 配好 Jazzy 软件源后，在新终端运行 `/usr/bin/python3 field-test/setup_robot.py --install` [一键检查并补装软件](field-test/README.md#2-拉取与预检)。去掉 `--install` 只检查。软件通过后运行 `.venv/bin/python field-test/preflight.py --voice`。两步均不发运动指令。原场地只有 A 区，必须实测并配置 B 点才能跑双点巡检。

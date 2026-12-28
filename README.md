@@ -1,5 +1,7 @@
 # AuditBot · 室内巡检与寻物机器人
 
+**VLM 第一阶段**　[启动视觉看板、用实车录像抽帧评测](auditbot-release/docs/VLM.md) · 支持图片提问、结构化结果和 JSON 下载，无需接车。
+
 ## 实车联调先看这里
 
 **环境**　树莓派 Ubuntu、Python 3.12、ROS 2 Jazzy、Nav2、AMCL、vision_msgs、已构建的 `ros2_ws` 和 micro-ROS Agent。车上需要 ESP32-S3 配套固件、编码器、IMU、STL-19P 雷达、USB 相机和可用急停。另备实测地图、检测权重、支持图片的 VLM 与真实电量话题。下方启动方式还需 Vosk 中文模型。详见[环境清单与从零安装](auditbot-release/field-test/README.md#1-环境清单)。

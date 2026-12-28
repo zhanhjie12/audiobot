@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>视觉理解 · AuditBot</title>
+  <link rel="icon" href="/static/mark.svg">
+  <link rel="stylesheet" href="/static/vlm.css">
+  <script defer src="/static/vlm.js"></script>
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <strong class="brand"><img width="30" height="30" src="/static/mark.svg" alt="">AuditBot</strong>
+    <span class="crumb">视觉理解</span>
+    <span class="endpoint" id="endpoint">正在读取配置</span>
+  </div>
+</header>
+<main class="wrap">
+  <div class="headline">
+    <div><h1>单帧视觉分析</h1><p>从实车画面中识别物品、颜色和相对方位。分析结果不会下发给小车。</p></div>
+    <button id="upload" class="outline">＋　选择图片</button>
+    <input type="file" id="file" accept="image/jpeg,image/png,image/webp" hidden>
+  </div>
+  <div class="grid">
+    <section class="panel viewer">
+      <div class="bar"><h2 id="title">输入画面</h2><span id="source"></span></div>
+      <div id="stage">
+        <img id="photo" alt="待分析的实车画面" hidden>
+        <div id="empty">选择一张图片，或将它拖到这里<br><small>JPEG、PNG、WebP · 最大 8 MB</small></div>
+        <span id="dimensions" hidden></span>
+      </div>
+      <div class="film" id="film" aria-label="实车帧列表"></div>
+      <div class="ask">
+        <label for="question">向视觉模型提问</label>
+        <textarea id="question" maxlength="400" rows="2" spellcheck="false"></textarea>
+        <div class="runrow"><small id="note">正在读取模型信息</small><button id="run" disabled>开始分析　→</button></div>
+      </div>
+    </section>
+    <section class="panel results">
+      <div class="bar"><h2>分析结果</h2><span id="status" role="status">待分析</span></div>
+      <div id="error" role="alert" hidden></div>
+      <div id="placeholder">选择图片并提出问题后，这里会显示回答、物体列表和不确定项。</div>
+      <div id="report" hidden>
+        <div class="tabs"><button id="visual" aria-pressed="true">视觉报告</button><button id="raw" aria-pressed="false">JSON</button></div>
+        <div id="content">
+          <div id="answer"></div>
+          <h3>可见物体 <span id="count"></span></h3>
+          <table><thead><tr><th>类别</th><th>主体颜色</th><th>画面位置</th></tr></thead><tbody id="objects"></tbody></table>
+          <h3>不确定项</h3><p id="uncertain"></p>
+        </div>
+        <pre id="json" hidden></pre>
+        <div class="meta"><span id="model"></span><span id="latency"></span></div>
+        <button id="save" class="outline">下载分析记录　↓</button>
+      </div>
+    </section>
+  </div>
+  <footer>方位以当前画面为准，无法据此确定距离或地图坐标。请对照原图复核模型回答。</footer>
+</main>
+</body>
+</html>

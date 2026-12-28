@@ -1,5 +1,6 @@
 # Local credentials, environments and model weights
 .env
+*.gguf
 .env.*
 !.env.example
 secrets/

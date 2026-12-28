@@ -1,2 +1,2 @@
--r requirements.txt
+-r requirements-vlm.txt
 pytest==7.4.4
