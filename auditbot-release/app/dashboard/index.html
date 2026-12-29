@@ -813,6 +813,10 @@ function renderMemory(){
       const item=document.createElement('div');
       const side={left:'左侧',center:'中间',right:'右侧'}[obj.position];
       item.textContent='#'+obj.id+' · '+side+' · 框 ['+obj.box.join(', ')+']';
+      if(obj.deep_match){
+        const m=obj.deep_match;
+        item.textContent+=' · '+obj.matched_station+' 点匹配 · DINOv2 '+m.dino.toFixed(3)+' · CLIP '+m.clip.toFixed(3);
+      } else if(obj.deep) item.textContent+=' · 已提取双模型特征';
       const recall=document.createElement('button');
       recall.type='button';
       recall.textContent='填入复查任务';

@@ -129,6 +129,11 @@ def review(first, second, history, seq, wanted=None):
         if prior is None and any(similarity(old, obj) or similarity(old, first[i]) for old in history):
             return []
         identifier = history[prior]["id"] if prior is not None else f"I{seq}-{j+1}"
+        if "deep" in obj or "deep" in first[i]:
+            from .deep_match import compatible_pair
+            if not compatible_pair(first[i].get("deep"), obj.get("deep")):
+                return []
+            obj = dict(obj, first_deep=first[i]["deep"])
         if "stripes" in obj and "stripes" in first[i]:
             obj = dict(obj, first_stripes=first[i]["stripes"])
         if "frame_xyz" in obj and "frame_xyz" in first[i]:

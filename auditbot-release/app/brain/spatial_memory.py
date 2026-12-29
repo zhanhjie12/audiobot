@@ -2,6 +2,7 @@
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import threading
 import time
@@ -18,6 +19,9 @@ def scene_id(cfg, simulated):
              "site": cfg["brain"].get("memory_site", "")}
     if not simulated and real.get("vision_calibrated") is True:
         world["calibration"] = [real.get("camera_mount"), real.get("camera_intrinsics")]
+    if os.getenv("AUDITBOT_REID_DIR"):
+        from .deep_match import VERSION
+        world["reid"] = VERSION
     digest = hashlib.sha256(json.dumps(world, sort_keys=True, ensure_ascii=False).encode())
     for key in ("map", "survey"):
         path = Path(world[key])

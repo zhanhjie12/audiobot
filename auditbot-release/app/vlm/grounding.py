@@ -60,7 +60,7 @@ def describe(image, box, phrase):
             "position": "left" if center < 1000/3 else "right" if center > 2000/3 else "center"}
 
 
-def locate(cfg, jpeg, query):
+def locate(cfg, jpeg, query, *, encoder=None):
     phrase = validate_query(query)
     if os.getenv("VLM_FORMAT", "json_schema") != "json_schema":
         raise ValueError("目标定位需要 VLM_FORMAT=json_schema")
@@ -75,6 +75,10 @@ def locate(cfg, jpeg, query):
                              validator=lambda v: checked_boxes(v, phrase), name="ground")["result"]
         with Image.open(io.BytesIO(jpeg)) as image:
             objects = [describe(image, b, phrase) for b in boxes]
+        if encoder is not None:
+            since = time.monotonic()
+            encoder.annotate(jpeg, objects)
+            record["reid_ms"] = round((time.monotonic()-since)*1000)
     record.update(question=phrase, mode="grounding", calls=1 + int(visible),
                   latency_ms=round((time.monotonic()-start)*1000), box_format="xyxy_1000",
                   result={"answer": f"定位到 {len(objects)} 个「{phrase}」候选" if visible else f"本帧未见「{phrase}」",

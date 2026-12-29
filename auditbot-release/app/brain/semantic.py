@@ -1,5 +1,6 @@
 """Sparse map of stationary objects. Metric input must come from synchronized sensors."""
 import math
+from .deep_match import combined_cost, evidence
 
 
 def calibrated(real):
@@ -59,6 +60,7 @@ def landmarks(entries):
                 "station": entry["station"], "observer": entry["observer_xy"],
                 "xyz": obj["xyz"], "appearance": obj["appearance"], "seq": entry["audit_seq"],
                 "stripes": obj.get("stripes"), "first_stripes": obj.get("first_stripes"),
+                "deep": obj.get("deep"), "first_deep": obj.get("first_deep"),
                 "snap": entry["snap"], "expires_at": entry["expires_at"]})
     result = []
     for (target, identifier, source), views in groups.items():
@@ -126,7 +128,7 @@ def reidentify(objects, known, station, pose):
             if old["source"] != obj["geometry_source"]:
                 continue
             distance = max(math.dist(v["xyz"], obj["xyz"]) for v in old["views"])
-            costs = [visual_cost(v, obj) for v in old["views"]]
+            costs = [combined_cost(visual_cost(v, obj), evidence(v, obj)) for v in old["views"]]
             visual = min(costs)
             if distance <= .28 and abs(old["xyz"][2]-obj["xyz"][2]) <= .12 and visual <= 1:
                 ranked.append((.45*distance/.28 + .55*visual, old["id"], old, costs))
@@ -148,8 +150,11 @@ def reidentify(objects, known, station, pose):
         if other:
             best = max(other, key=lambda v: view_angle(old["xyz"], v["observer"], pose))
             angle = view_angle(old["xyz"], best["observer"], pose)
+            metrics = evidence(best, obj)
+            if metrics:
+                obj["deep_match"] = metrics
             obj.update(id=identifier, previous_seq=best["seq"], matched_station=best["station"],
-                       appearance_cost=round(visual_cost(best, obj), 4),
+                       appearance_cost=round(combined_cost(visual_cost(best, obj), metrics), 4),
                        angle_deg=angle, match_cost=round(cost, 4), cross_view=angle >= 12)
     return len({o["id"] for o in objects}) == len(objects)
 

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AuditBot · 双模型重识别评测</title>
+<style>
+*{box-sizing:border-box}body{font:15px/1.65 system-ui;color:#183646;background:#eef3f5;width:93%;max-width:1180px;margin:30px auto}
+header,article,section{padding:20px;border:1px solid #dbe4eb;background:white;border-radius:15px;margin-bottom:16px}
+header{background:#102a3b;color:#fff}header p{color:#cbdbe4}header a,header b{color:#78ead3}
+main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}b,a{color:#006b61}
+h1,h2,p{margin:5px 0 12px}h1{font-size:clamp(23px,3vw,33px)}h2{font-size:19px}
+p,small{color:#4b6777}a{text-underline-offset:4px}strong{color:#b43b18}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,th{border-bottom:1px solid #edf0f2;padding:8px 4px;text-align:center}
+figure{position:relative;margin:0}img{display:block;width:100%;border-radius:6px}
+i{position:absolute;outline:2px solid #57ffe2}nav{display:grid;grid-template-columns:repeat(6,1fr);gap:10px}
+button{cursor:pointer;padding:6px 10px;color:#135454;border:1px solid #a4bdbc;border-radius:6px;background:white}
+button.on{background:#006b61;color:white}#gray{display:none}.mono img{filter:grayscale(1)}
+@media(max-width:850px){main{display:block}nav{grid-template-columns:repeat(3,1fr)}header,article,section{padding:12px}table{font-size:12px}td,th{padding:6px 2px}}
+</style>
+<header><b>AUDITBOT　/　08　　 DINOv2 Small　+　CLIP ViT-B/32</b>
+<h1>{{ '补充片段对照' if extra else '跨视角实例重识别' }}　{{ '通过' if passed else '未通过' }}</h1>
+<p>本地模型 · 实车原片抽帧 · 6 组双帧，15 对比较 · 每个目标双模型特征平均耗时 {{ ((feature_ms|sum)/(feature_ms|length))|round(1) }} ms</p>
+{% if extra %}<a href="../reid.html">返回主对照</a>{% else %}<a href="additional/reid.html">补充片段对照</a>{% endif %}
+　<a href="{{ '../' if extra else '' }}index.html">探索与重启复查</a>　<a href="reid.json">逐对结果</a>　<a href="features.json">特征记录</a></header>
+<main>{% for mode, test in tests.items() %}
+<article><h2>{{ '彩色原片' if mode=='rgb' else '灰度压力测试' }}</h2>
+<table><tr><th>算法</th><th>正确</th><th>误合并</th><th>漏认</th><th>查准率</th></tr>
+{% for k in ['old','new'] %}{% set r=test[k] %}
+<tr><td>{{ '第七阶段' if k=='old' else '双模型融合' }}</td><td><b>{{ r.correct }}/15</b></td>
+<td>{{ r.false_merge }}</td><td>{{ r.missed }}</td><td>{{ (r.precision*100)|round(1) }}%</td></tr>{% endfor %}</table>
+</article>{% endfor %}</main>
+<section><h2>原片证据　<button id="color" class="on">彩色</button> <button id="mono">灰度</button></h2>
+<nav>{% for r in samples %}<div><figure><img alt="{{ r.name }}" src="{{ r.path }}">
+{% set x,y,u,v=r.box %}<i style="left:{{ x/10 }}%;top:{{ y/10 }}%;width:{{ (u-x)/10 }}%;height:{{ (v-y)/10 }}%"></i></figure>
+<small>{{ r.name }} · {{ r.second }}–{{ r.second+1 }} s</small></div>{% endfor %}</nav>
+<p>图示每组第二帧。两版共用定位框，按外观独立比较，无坐标输入。灰度组移除颜色线索后重新提取特征。分数为双帧余弦相似度汇总，不能当作正确概率。样本参与开发，仅含两只实物。</p>
+{% for mode, test in tests.items() %}
+<table id="{{ mode }}"><tr><th>起始秒</th><th>标注</th><th>DINOv2</th><th>CLIP</th><th>旧版</th><th>新版</th></tr>
+{% for r in test.pairs %}
+<tr><td>{{ r.a }} / {{ r.b }}</td><td>{{ '同一' if r.same else '不同' }}</td>
+<td>{{ r.dino|round(3) }}</td><td>{{ r.clip|round(3) }}</td>
+{% for k in ['old','new'] %}<td>{% if r[k]==r.same %}<b>正确</b>{% else %}<strong>{{ '误合并' if r[k] else '漏认' }}</strong>{% endif %}</td>{% endfor %}
+</tr>{% endfor %}</table>{% endfor %}</section>
+<section><h2>任务中的实际关联</h2>
+{% for o in links %}<p><b>{{ o.id }}</b>　{{ o.matched_station }} → C　·　DINOv2 {{ o.deep_match.dino }}　·　CLIP {{ o.deep_match.clip }}</p>{% endfor %}
+<small>两条任务链独立编号。现场图像来自录像，检测框采用人工标注，导航、相机位姿和测距采用仿真。</small></section>
+<script>
+const el=id=>document.getElementById(id);
+function show(mono){
+  el("rgb").style.display=mono?"none":"table";
+  el("gray").style.display=mono?"table":"none";
+  el("color").classList.toggle("on",!mono);
+  el("mono").classList.toggle("on",mono);
+  document.querySelector("nav").classList.toggle("mono",mono);
+}
+el("mono").onclick=()=>show(true);el("color").onclick=()=>show(false)
+</script></html>

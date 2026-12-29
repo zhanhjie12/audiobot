@@ -13,16 +13,21 @@ from .core import DEFAULT_QUESTION, NoRedirect, infer, local, prepare
 class LocalObserver:
     question = DEFAULT_QUESTION
 
-    def __init__(self, cfg, phrase=None):
+    def __init__(self, cfg, phrase=None, *, encoder=None):
         if not local(cfg.base_url):
             raise ValueError("视觉寻物只允许本机模型接口")
         self.cfg = cfg
         self.phrase = phrase
+        self.encoder = encoder
+        folder = os.getenv("AUDITBOT_REID_DIR")
+        if self.encoder is None and folder:
+            from .deep import load_encoder
+            self.encoder = load_encoder(folder)
         if phrase:
             self.question = phrase
 
     def for_query(self, phrase):
-        return LocalObserver(self.cfg, phrase)
+        return LocalObserver(self.cfg, phrase, encoder=self.encoder)
 
     def preflight(self):
         if self.phrase and os.getenv("VLM_FORMAT", "json_schema") != "json_schema":
@@ -41,7 +46,7 @@ class LocalObserver:
         raw = source if isinstance(source, bytes) else source.read_bytes()
         if self.phrase:
             from .grounding import locate
-            record = locate(self.cfg, prepare(raw), self.phrase)
+            record = locate(self.cfg, prepare(raw), self.phrase, encoder=self.encoder)
         else:
             record = infer(self.cfg, prepare(raw), self.question)
         result = record.pop("result")

@@ -1,5 +1,7 @@
 # AuditBot · 室内巡检与寻物机器人
 
+**VLM 第八阶段**　[DINOv2 与 CLIP 跨视角重识别](auditbot-release/docs/VLM_REID.md) · 双帧比对同类目标，回放彩色与灰度样本，检查误匹配和漏认。
+
 **VLM 第七阶段**　[稠密语义点云与跨视角识别评测](auditbot-release/docs/VLM_DENSE.md) · 融合对齐深度和多帧实例证据，导出可交互点云，比较不同视角和亮度下的外观匹配。
 
 **VLM 第六阶段**　[跨视角重识别、三维语义地图和主动探索](auditbot-release/docs/VLM_EXPLORE.md) · 结合外观与测距关联不同点位的同一物体，在授权范围内选择下一个观察点。

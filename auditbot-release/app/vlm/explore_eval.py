@@ -84,7 +84,7 @@ def run_case(cfg, observer, board, folder, instruction, stations, expected, want
                 chain=folder.name+"/chain.jsonl", visits=robot.visits)
 
 
-def evaluate(args, root, robot_type=SurveyRobot, extra_check=None):
+def evaluate(args, root, robot_type=SurveyRobot, extra_check=None, encoder=None):
     extract(args.board, args.vehicle, root / "samples")
     cfg = load_config(APP_ROOT / "brain/config.yaml")
     cfg["arena"].update(obstacles=[], zones={k: dict(x=x-.1, y=y-.1, w=.2, h=.2)
@@ -93,7 +93,7 @@ def evaluate(args, root, robot_type=SurveyRobot, extra_check=None):
     with worker(args.bundle.resolve(), args.backend, info=info) as model:
         if info["backend"] == "cpu":
             cfg["brain"]["visual_frame_timeout_s"] = 30
-        observer = LocalObserver(model)
+        observer = LocalObserver(model, encoder=encoder)
         observer.warmup()
         wide = observer.for_query("瓶子").observe(root/"samples/wide.jpg")
         wide_ok, scores = score(wide["objects"], BOTTLES)
