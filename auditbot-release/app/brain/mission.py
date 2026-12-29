@@ -19,7 +19,8 @@ from .gate import check_plan
 from .planner import Planner
 from .inspection import cross_check, inspection_plan, target_location
 from .visual_task import visual_task
-from .instances import audit_boxes, review, same_view
+from .instances import audit_boxes, review, same_view, detector_class
+from .semantic import calibrated, reidentify
 from .visual_deadline import VisualDeadline
 from .spatial_memory import SpatialMemory
 from .replanner import MAX_REPLANS, Recovery, arena_search, usable_charge
@@ -185,7 +186,7 @@ class Mission:
         expected_visual = self.visual.plan if self.visual else None
         if self.visual and (self.visual.autonomous or self.visual.query) and plan == expected_visual and plan:
             for entry in self.memory.snapshot():
-                if entry["target"] == self.visual.target and entry["station"] in self.visual.authorized:
+                if entry["target"] == self.visual.target and (self.visual.query or entry["station"] in self.visual.authorized):
                     self.visual_hashes.add(entry["image_sha256"])
                     if entry.get("candidate_sha256"):
                         self.visual_hashes.add(entry["candidate_sha256"])
@@ -222,15 +223,24 @@ class Mission:
             error = ""
             if not self.visual_observer or expected_visual != plan:
                 error = "视觉寻物未启用或路线不匹配"
-            elif self.vlm_calls + self.visual.cost * (len(self.visual.route) + 1) > self.cfg["brain"]["vlm_max_calls"]:
+            elif self.vlm_calls + self.visual.budget(len(self.visual.route)) > self.cfg["brain"]["vlm_max_calls"]:
                 error = "缺少观察及复核所需调用额度"
+            elif self.visual.explore:
+                if not detector_class(self.visual.query, self.cfg):
+                    error = "跨视角探索需要已登记的独立检测类别"
+                elif (not getattr(self.robot, "simulated", False)
+                      and not calibrated(self.cfg["real"])):
+                    error = "跨视角探索需要完成相机和雷达标定"
+                elif self.visual.wanted and not any(p["id"] == self.visual.wanted
+                                                    for p in self.memory.semantic_map(self.visual.target)):
+                    error = "语义地图中没有该编号的有效三维记录"
             elif self.visual.wanted and not any(o["id"] == self.visual.wanted for o in self.memory.instances_for(
                     self.visual.target, self.visual.station, self.robot.pose() if self.visual.station == "原地" else None)):
                 error = "当前点位无有效的同名实例编号"
             elif not self.visual.query and not getattr(self.robot, "simulated", False) and self.visual.target not in (
                     self.cfg["real"].get("class_names", {}).values()):
                 error = "检测器未登记目标类别"
-            else:
+            if not error:
                 try:
                     self.visual_deadline.configure(self.cfg["brain"].get("visual_frame_timeout_s", 5))
                     self.active_observer = (self.visual_observer.for_query(self.visual.query)
@@ -280,8 +290,8 @@ class Mission:
                 self._require_ready()
             if self.visual and step["skill"] == "go_to":
                 self.robot.prepare_search()
-                reserve = len(self.visual.route) - self.visual.index + 1
-                if self.vlm_calls + reserve * self.visual.cost > self.cfg["brain"]["vlm_max_calls"]:
+                reserve = self.visual.budget(len(self.visual.route) - self.visual.index)
+                if self.vlm_calls + reserve > self.cfg["brain"]["vlm_max_calls"]:
                     raise RuntimeError("没有剩余的观察及复核额度，取消导航")
             ok = getattr(self, f"_skill_{step['skill']}")(step.get("params", {}), report)
             if step["skill"]=="stop" and ok:
@@ -329,6 +339,8 @@ class Mission:
         if self.visual:
             payload["visual_decisions"] = self.visual.decisions
             payload["visual_routes"] = self.visual.rankings
+            if self.visual.query:
+                payload["semantic_map"] = self.memory.semantic_map(self.visual.target)
         report_name = None
         if hasattr(self.robot, "snapshot_dir"):
             report_name = f"{time.time_ns()}_mission_report.json"
@@ -338,6 +350,8 @@ class Mission:
                    else f"任务完成：确认 {len(accepted)} 条；未确认 {len(rejected)} 条（未计入确认汇报）")
         if self.visual:
             outcome = "双帧候选，未经独立检测" if self.visual.provisional else "双帧复核通过"
+            if self.visual.explore:
+                outcome = "跨视角复核通过 " + self.visual.decisions[-1]["matched_id"]
             message = f"视觉寻物完成 · {self.visual.station} {self.visual.label} {outcome}，已停止搜索"
         if self.stations:
             message = "巡检完成：" + "；".join(o["station"]+" 点："+o["summary"] for o in self.observations)
@@ -376,7 +390,7 @@ class Mission:
         rec.failures.append(failure)
         self.ev("brain", "步骤失败", reason, "warn", data=failure)
         ranking = None
-        if self.visual and self.visual.autonomous and code in ("VISUAL_MISS", "PATH_BLOCKED"):
+        if self.visual and self.visual.autonomous and code in ("VISUAL_MISS", "PATH_BLOCKED", "NEXT_VIEW"):
             proposal = None
             offset = self.visual.index + 1
             if offset < len(self.visual.route) and rec.attempts < MAX_REPLANS:
@@ -404,7 +418,7 @@ class Mission:
             record["feedback"] = self._require_ready()
             if ranking:
                 self.robot.prepare_search()
-                if self.vlm_calls + self.visual.cost * (len(ranking["order"]) + 1) > self.cfg["brain"]["vlm_max_calls"]:
+                if self.vlm_calls + self.visual.budget(len(ranking["order"])) > self.cfg["brain"]["vlm_max_calls"]:
                     raise RuntimeError("重规划后的视觉调用额度不足")
             record["pose"] = self.robot.pose()
             gate = check_plan(new_plan, self.cfg, list(self.landmarks))
@@ -664,6 +678,8 @@ class Mission:
         task = self.visual
         first = []
         messages = {"advance": "本帧未见目标，继续指定路线", "verify": "发现候选，原地拍照复核",
+                    "next_view": "记录当前实例，选择下一个授权视角",
+                    "insufficient_views": "授权点已用尽，跨视角证据不足",
                     "localized": "双帧定位候选，缺少独立类别核验，停止搜索",
                     "replan": "当前未见目标，在未访问的授权点中重新选路",
                     "recapture": "证据冲突或不确定，申请原地复拍", "not_found": "指定范围内未确认目标",
@@ -692,6 +708,7 @@ class Mission:
             frame_ms = round(self.visual_deadline.elapsed() * 1000)
             action = task.decide(audit, verifying)
             instances = []
+            matched_id = None
             if task.query and action == "verify":
                 first = audit["vlm"]["objects"]
             if task.query and action in ("confirmed", "localized"):
@@ -699,9 +716,19 @@ class Mission:
                 if not same_view(prior["pose"], prior["yaw"], pose):
                     raise RuntimeError("两次定位的观察视角不一致")
                 history = self.memory.instances_for(task.target, task.station, pose)
-                instances = review(first, audit["vlm"]["objects"], history, audit["seq"], task.wanted)
-                if not instances:
+                instances = review(first, audit["vlm"]["objects"], history, audit["seq"],
+                                   None if task.explore else task.wanted)
+                if not instances or not reidentify(instances, self.memory.semantic_map(task.target), task.station, pose):
                     action = "unconfirmed"
+                    instances = []
+                elif task.explore:
+                    if action != "confirmed" or any("xyz" not in o for o in instances):
+                        raise RuntimeError("缺少双帧同源测距，停止主动探索")
+                    matched_id = next((o["id"] for o in instances if o.get("cross_view")
+                                       and (not task.wanted or task.wanted == o["id"])), None)
+                    if not matched_id:
+                        action = "next_view" if task.index+1 < len(task.route) else "insufficient_views"
+                self.visual_deadline.elapsed()
             decision = {"action": action, "target": task.target, "station": task.station,
                         "capture_ms": capture_ms, "inference_ms": audit["vlm"].get("latency_ms"),
                         "frame_ms": frame_ms, "frame_limit_ms": round(self.visual_deadline.limit * 1000),
@@ -717,7 +744,9 @@ class Mission:
                 decision["candidate_sha256"] = task.decisions[-1]["image_sha256"]
             if instances:
                 decision.update(instances=instances, requested_id=task.wanted)
-            if action in ("confirmed", "localized", "advance", "not_found", "replan"):
+            if matched_id:
+                decision["matched_id"] = matched_id
+            if action in ("confirmed", "localized", "advance", "not_found", "replan", "next_view", "insufficient_views"):
                 decision["memory"] = self.memory.evidence(decision, audit)
             task.decisions.append(decision)
             event = self.ev("brain", "视觉决策", task.station + " · " + messages[action],
@@ -725,7 +754,7 @@ class Mission:
                         "unconfirmed", "localized", "not_found", "recapture") else "info", snap, decision)
             if "memory" in decision:
                 self.memory.accept(event)
-                self.ui("visual_memory", {"entries": self.memory.snapshot(), "now": time.time()})
+                self.ui("visual_memory", self.memory.display())
                 self.recovery.searched.append(task.station)
             if action == "verify":
                 continue
@@ -742,6 +771,8 @@ class Mission:
                 self._failure_code = "VLM_CONFLICT"
             if action == "replan":
                 self._failure_code = "VISUAL_MISS"
+            if action == "next_view":
+                self._failure_code = "NEXT_VIEW"
             self._skill_failure_reason = messages[action]
             return False
 

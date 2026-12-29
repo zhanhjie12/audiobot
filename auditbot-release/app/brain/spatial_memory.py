@@ -8,6 +8,7 @@ import time
 
 from .inspection import target_location
 from .instances import same_view
+from .semantic import landmarks
 
 
 def scene_id(cfg, simulated):
@@ -15,6 +16,8 @@ def scene_id(cfg, simulated):
     world = {"arena": cfg["arena"], "simulation": simulated,
              "map": str(real.get("map_yaml") or ""), "survey": str(real.get("survey_file") or ""),
              "site": cfg["brain"].get("memory_site", "")}
+    if not simulated and real.get("vision_calibrated") is True:
+        world["calibration"] = [real.get("camera_mount"), real.get("camera_intrinsics")]
     digest = hashlib.sha256(json.dumps(world, sort_keys=True, ensure_ascii=False).encode())
     for key in ("map", "survey"):
         path = Path(world[key])
@@ -28,6 +31,7 @@ class SpatialMemory:
 
     def __init__(self, cfg, simulated, chain):
         self.cfg = cfg
+        self.simulated = simulated
         self.scope = scene_id(cfg, simulated)
         self.lock = threading.Lock()
         self.latest = {}
@@ -46,7 +50,7 @@ class SpatialMemory:
         record = d.get("memory")
         if not record or record.get("scene") != self.scope:
             return
-        if d["action"] == "confirmed" and d.get("candidate_seq"):
+        if d["action"] in ("confirmed", "next_view", "insufficient_views") and d.get("candidate_seq"):
             status = "confirmed"
         elif d["action"] == "localized" and d.get("candidate_seq"):
             status = "candidate"
@@ -72,6 +76,13 @@ class SpatialMemory:
                 active.append({**r, "expires_at": r["observed_at"] + ttl})
         return sorted(active, key=lambda r: -r["observed_at"])
 
+    def semantic_map(self, target=None):
+        return landmarks([r for r in self.snapshot() if target is None or r["target"] == target])
+
+    def display(self):
+        entries = self.snapshot()
+        return {"entries": entries, "landmarks": landmarks(entries), "now": time.time()}
+
     def instances_for(self, target, station, pose=None):
         for entry in self.snapshot():
             if entry["station"] != station or entry["target"] != target:
@@ -84,7 +95,7 @@ class SpatialMemory:
     def evidence(self, decision, audit):
         target = decision["target"]
         record = {"scene": self.scope, "observer_xy": list(decision["pose"])}
-        if decision["action"] not in ("confirmed", "localized"):
+        if decision["action"] not in ("confirmed", "localized", "next_view", "insufficient_views"):
             return record
         record["candidate_sha256"] = decision["candidate_sha256"]
         if decision.get("instances"):

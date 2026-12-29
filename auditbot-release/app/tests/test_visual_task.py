@@ -488,3 +488,54 @@ def test_open_budget_block(rig):
     rig.cfg["brain"]["vlm_max_calls"] = 3
     assert not rig.run(LOCATE.replace("原地", "去A点"))
     assert not rig.visits and not rig.stamps
+
+
+EXPLORE = "主动探索：在C点、A点、B点找「瓶子」，拍照复核"
+
+
+def calibrated_rig(rig):
+    enable_query(rig)
+    rig.cfg["real"].update(vision_calibrated=True,
+                           camera_intrinsics=dict(fx=500., fy=500., cx=320., cy=240.,
+                                                  width=640, height=480, distortion=[0.]*5))
+
+
+@pytest.mark.parametrize("failure", ["disabled", "intrinsics", "budget", "missing_id", "unknown", "invalid"])
+def test_exploration_preflight_blocks_before_departure(rig, failure):
+    calibrated_rig(rig)
+    command = EXPLORE
+    if failure == "disabled":
+        rig.cfg["real"]["vision_calibrated"] = False
+    if failure == "intrinsics":
+        rig.cfg["real"]["camera_intrinsics"]["fx"] = None
+    if failure == "budget":
+        rig.cfg["brain"]["vlm_max_calls"] = 11
+    if failure == "missing_id":
+        command = command.replace("」，", "」#I1-1，")
+    if failure == "unknown":
+        command = command.replace("瓶子", "保温箱")
+    if failure == "invalid":
+        command += "然后绕场一周"
+    assert not rig.run(command)
+    assert not rig.visits and not rig.stamps
+
+
+def test_no_laser_never_creates_point_or_authorizes_next_move(rig):
+    calibrated_rig(rig)
+    rig.robot.snapshot_detections = lambda snap: [
+        dict(cls="bottle", conf=.98, image_width=1000, image_height=1000,
+             source_stamp=rig.robot.inspection_stamp(snap), bbox=dict(cx=150, cy=150, w=100, h=100))]
+    rig.frame("bottle", "瓶子")
+    rig.frame("bottle", "瓶子")
+    assert not rig.run(EXPLORE)
+    assert rig.robot.estopped() and len(rig.visits) == 1 and len(rig.stamps) == 2
+    assert not rig.m.memory.semantic_map()
+
+
+def test_explore_runs_out_of_authorized_stations(rig):
+    calibrated_rig(rig)
+    for _ in range(3):
+        rig.frame("")
+    assert not rig.run(EXPLORE)
+    assert rig.actions() == ["replan", "replan", "not_found"]
+    assert len(set(rig.visits)) == 3 and not rig.m.memory.semantic_map()

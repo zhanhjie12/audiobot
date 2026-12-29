@@ -377,6 +377,7 @@ body.video #timelinePanel .panel-resize::after{border-left:2px solid currentColo
         <button type="button" id="patrolAB" data-zone="B" data-text="依次去 A 点和 B 点，各拍一张照片，汇报每处看到了什么">A、B 巡检</button>
         <button type="button" hidden id="visualHere" data-text="视觉寻物：原地找杯子，拍照复核">原地双帧复核</button>
         <button type="button" hidden id="visualLocate" data-text="视觉定位：原地找「瓶子」，拍照复核">按描述定位</button>
+        <button type="button" hidden id="explore" title="仅填入已登记的探索点，运行前请核对">跨视角探索</button>
         <button type="button" hidden id="visualAB" data-text="视觉寻物：去A点和B点找瓶子，拍照复核">A、B 视觉寻瓶</button>
         <button type="button" hidden id="visualAuto" title="只在按钮列出的授权点内调整顺序，找到后须重新拍照">自主寻瓶</button>
         <button type="button" hidden id="areaSearch" data-text="全场找红色水杯，拍照" title="依次访问已登记的搜索区，最多重规划两次">全场找红杯</button>
@@ -462,6 +463,12 @@ body.video #timelinePanel .panel-resize::after{border-left:2px solid currentColo
         <small>地图虚圈为历史观察点，点击记录查看证据。</small>
         <div id="memoryRoute" role="status"></div>
         <div id="memoryEntries"></div>
+        <details id="map3d" hidden>
+          <summary>三维语义地图 · 米</summary>
+          <canvas id="semanticCanvas" width="800" height="485" style="width:100%;height:auto"></canvas>
+          <label>旋转视角 <input id="orbit" type="range" min="-180" max="180" value="-25"></label>
+          <div id="xyzList" style="max-height:100px;overflow:auto"></div>
+        </details>
       </details>
       <div class="vlmbox" id="vlmBox">VLM 结构化描述将显示在此。</div>
     </div>
@@ -496,6 +503,7 @@ body.video #timelinePanel .panel-resize::after{border-left:2px solid currentColo
 <script src="socket.io.min.js"></script><!-- 本地随包，展位无外网也能跑；file:// 直开时加载失败即自动落入教学模拟模式 -->
 <script src="screen_awake.js"></script>
 <script src="live_link.js"></script>
+<script src="semantic_map.js"></script>
 <script>
 /* =====================================================================
    三层脑 AuditBot · 看板
@@ -769,8 +777,24 @@ function renderAuditFrame(ev){
   $('auditTrail').scrollTop=0;
 }
 let memoryEntries=[];
+let semanticPoints=[];
+function renderSemantic(){
+  const points=semanticPoints.filter(p=>p.views.every(v=>memoryEntries.some(e=>e.audit_seq===v.seq)));
+  $('map3d').hidden=!points.length;
+  $('xyzList').replaceChildren();
+  for(const p of points){
+    const item=document.createElement('div');
+    item.textContent=p.id+' · '+p.target.slice(4)+' · '+p.xyz.join(', ')+' m · '+
+      p.views.map(v=>v.station).join(' + ')+' · '+p.angle_deg+'° · '+
+      (p.source==='simulation'?'仿真':'相机与雷达估计');
+    $('xyzList').append(item);
+  }
+  if(points.length)drawSemanticMap($('semanticCanvas'),points,Number($('orbit').value));
+}
+$('orbit').oninput=renderSemantic;
 function renderMemory(){
   memoryEntries=memoryEntries.filter(r=>r.until>performance.now());
+  renderSemantic();
   $('memorySummary').textContent='空间记忆 · '+memoryEntries.length+' 条观察记录';
   const list=$('memoryEntries');
   list.replaceChildren();
@@ -1151,6 +1175,8 @@ function applyArena(d){
   $('visualAB').hidden=!d.visual_agent || $('patrolAB').hidden;
   const stations=ZONES.map(z=>z.name).filter(n=>/^[A-Z]$/.test(n));
   $('visualAuto').hidden=!d.visual_agent || !!focus || stations.length<2;
+  $('explore').hidden=$('visualAuto').hidden || stations.length>3;
+  $('explore').dataset.text='主动探索：在'+stations.join('点、')+'点找「瓶子」，拍照复核';
   $('visualAuto').textContent=stations.join('、')+' 自主寻瓶';
   $('visualAuto').dataset.text='视觉寻物：自主在'+stations.join('点、')+'点找瓶子，拍照复核';
   $('spatialMemory').hidden=!d.visual_agent;
@@ -1203,6 +1229,7 @@ if (LIVE){
   setInterval(()=>camera.tick(),200);
   sock.on('arena', applyArena);
   sock.on('visual_memory',d=>{
+    semanticPoints=d.landmarks||[];
     memoryEntries=d.entries.map(r=>({...r,until:performance.now()+(r.expires_at-d.now)*1000}));
     renderMemory();
   });

@@ -2,6 +2,7 @@
 import math
 import re
 import unicodedata
+from .semantic import mean_point, project
 
 
 def validate_query(text):
@@ -64,12 +65,19 @@ def audit_boxes(out, detections, cfg, phrase, *, simulated=False):
         verdict = "conflict"
     else:
         verdict = "consistent" if cls else "candidate"
-    if agrees and not simulated and cfg["real"].get("vision_calibrated") is True:
+    if agrees and (simulated or cfg["real"].get("vision_calibrated") is True):
         for obj, index in zip(objects, matched):
             hit = hits[index]
+            if simulated != (hit.get("source") == "simulated_scan"):
+                continue
             if all(type(hit.get(k)) in (float, int) and math.isfinite(hit[k])
                    for k in ("map_x", "map_y", "range", "bearing")) and hit["range"] > 0:
-                obj["estimated_target_xy"] = [hit["map_x"], hit["map_y"]]
+                xy = [hit["map_x"], hit["map_y"]]
+                if not simulated:
+                    obj["estimated_target_xy"] = xy
+                xyz = project(hit.get("camera_origin"), hit.get("camera_ray"), xy)
+                if xyz:
+                    obj.update(frame_xyz=xyz, geometry_source="simulation" if simulated else "camera_scan")
     return {"verdict": verdict, "source": out["source"], "vlm": out, "detections": detections,
             "labels": [cls] if hits else [], "claims": [phrase] if objects else [],
             "supported": [phrase] if agrees else [], "rejected": [phrase] if verdict == "conflict" else [],
@@ -121,6 +129,11 @@ def review(first, second, history, seq, wanted=None):
         if prior is None and any(similarity(old, obj) or similarity(old, first[i]) for old in history):
             return []
         identifier = history[prior]["id"] if prior is not None else f"I{seq}-{j+1}"
+        if "frame_xyz" in obj and "frame_xyz" in first[i]:
+            if (obj["geometry_source"] != first[i]["geometry_source"]
+                    or math.dist(obj["frame_xyz"], first[i]["frame_xyz"]) > .15):
+                return []
+            obj = dict(obj, xyz=mean_point([obj["frame_xyz"], first[i]["frame_xyz"]]))
         instances.append({**obj, "id": identifier, "first_box": first[i]["box"],
                           "previous_seq": history[prior]["audit_seq"] if prior is not None else None})
     if wanted and not any(obj["id"] == wanted for obj in instances):

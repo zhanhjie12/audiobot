@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AuditBot · 跨视角探索报告</title>
+<style>
+body{font:16px/1.6 system-ui;color:#142f40;background:#eef3f5;width:92%;max-width:1130px;margin:4% auto}
+main,section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:20px}
+article,header{background:white;padding:18px;border-radius:14px;margin-bottom:18px;overflow-wrap:anywhere}
+h1,h2,h3,p{margin:5px 0 12px}h2{font-size:19px}h3{font-size:16px}p{color:#526879}
+b,a{color:#00746a}small{color:#395367}strong{color:#b63013}
+figure{position:relative;margin:0 0 12px}img,canvas{display:block;width:100%;border-radius:7px}
+i{position:absolute;outline:2px solid #35fedb}canvas{background:#102738;aspect-ratio:1.65}
+input{vertical-align:middle;width:55%}
+</style>
+<header><b>AUDITBOT　/　06　 ·　{{ model }}</b>
+<h1>跨视角实例复查　{% if passed %}<b>通过</b>{% else %}<strong>未通过</strong>{% endif %}</h1>
+<p>真实录像与本地推理 · 人工检测框 · 虚拟相机射线、测距、位姿和导航。米制坐标只用于验证算法。</p>
+<a href="results.json">查看完整数据</a></header>
+<main><article><h2>实车侧全景 · 36 秒</h2>
+<figure><img src="samples/wide.jpg" alt="原片全景">
+{% for o in overview.objects %}{% set x,y,u,v=o.box %}<i style="left:{{ x/10 }}%;top:{{ y/10 }}%;width:{{ (u-x)/10 }}%;height:{{ (v-y)/10 }}%"></i>{% endfor %}</figure>
+<p>全景对照 · IoU {{ scores|join(' / ') }}</p>
+<small>外观距离越小越相似，阈值 22。白瓶跨视角 {{ appearance.ac }}，白瓶与黄瓶 {{ appearance.ab }}。</small></article>
+<article><h2>三维语义地图 · 仿真</h2>
+<canvas id="scene" width="800" height="485"></canvas>
+<label>旋转视角　<input type="range" id="orbit" min="-180" max="180" value="-25"></label>
+{% for p in cases[-1].points %}<p><b>{{ p.id }}</b>　{{ p.target[4:] }}　{{ p.xyz }} m<br>
+{{ p.views|map(attribute='station')|join(' + ') }}　夹角 {{ p.angle_deg }}° · 最大偏差 {{ p.spread_m }} m</p>{% endfor %}</article></main>
+{% for c in cases %}
+<h2>{{ loop.index }}　{{ c.instruction }}　{% if c.passed %}<b>通过</b>{% else %}<strong>未通过</strong>{% endif %}</h2>
+<p>{% for r in c.rankings %}{{ r.order|join(" → ") }}　{% endfor %}<a href="{{ c.chain }}">审计链</a></p>
+<section>{% for r in c.rows %}<article>
+<h3>{{ r.station }}　{{ r.obj.id }}　·　{{ r.times|join(' / ') }} 秒</h3>
+<figure><img src="{{ r.snap }}" alt="{{ r.station }} 点复核图">
+{% set x,y,u,v=r.obj.box %}<i style="left:{{ x/10 }}%;top:{{ y/10 }}%;width:{{ (u-x)/10 }}%;height:{{ (v-y)/10 }}%"></i></figure>
+<b>{{ '关联到 ' + r.obj.matched_station + ' 点实例' if r.obj.cross_view else '单点记录' }}</b>
+<p>双帧 IoU　{{ r.scores|join(' / ') }}</p></article>{% endfor %}</section>{% endfor %}
+<script src="semantic_map.js"></script><script>
+const mapData={{ cases[-1].points|tojson }};
+const draw=()=>drawSemanticMap(document.querySelector('#scene'),mapData,Number(document.querySelector('#orbit').value));
+document.querySelector('#orbit').oninput=draw;
+draw();
+</script></html>

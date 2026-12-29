@@ -857,6 +857,8 @@ class RosRobot(Node):
                 if (hit.get("source_stamp") == stamp and hit.get("center") == (cx, cy)
                         and hit.get("cls") == cls and hit.get("conf") == conf):
                     item.update({k: hit[k] for k in ("map_x", "map_y", "range", "bearing")})
+                    if "camera_ray" in hit:
+                        item.update(camera_ray=hit["camera_ray"], camera_origin=hit["camera_origin"])
                     break
             detections.append(item)
         self._visual_frame = (stamp, time.monotonic(), image[1], tuple(detections))
@@ -921,7 +923,7 @@ class RosRobot(Node):
                 bearing = math.atan2(vector[1], vector[0])
                 if not self._fresh("scan", .5) or self._scan is None:
                     continue
-                laser_tf = self.buffer.lookup_transform("base_link", self._scan.header.frame_id, rclpy.time.Time())
+                laser_tf = self.buffer.lookup_transform("base_link", scan.header.frame_id, rclpy.time.Time())
                 lt, lq = laser_tf.transform.translation, laser_tf.transform.rotation
                 ct = tf.transform.translation
                 match = scan_match(scan, bearing, (lt.x, lt.y, lt.z),
@@ -930,7 +932,11 @@ class RosRobot(Node):
                     map_tf = self.buffer.lookup_transform("map", "base_link", rclpy.time.Time.from_msg(msg.header.stamp))
                     pos, orientation = map_tf.transform.translation, map_tf.transform.rotation
                     angle = yaw_from_quat(orientation) + match[1]
+                    rotation = (orientation.x, orientation.y, orientation.z, orientation.w)
+                    offset = rotate_vector(rotation, (ct.x, ct.y, ct.z))
+                    origin = [pos.x+offset[0], pos.y+offset[1], pos.z+offset[2]]
                     out.append({"cls": cls, "conf": conf, "bearing": match[1], "range": match[0],
+                                "camera_origin": origin, "camera_ray": rotate_vector(rotation, vector),
                                 "source_stamp": self._stamp(msg), "center": (cx, cy),
                                 "map_x": pos.x + match[0] * math.cos(angle), "map_y": pos.y + match[0] * math.sin(angle)})
             self._dets = out

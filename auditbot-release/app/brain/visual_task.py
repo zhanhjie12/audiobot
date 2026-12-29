@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 import math
 import re
 from .instances import validate_query
+from .semantic import rank_views
 
 ROUTE = r"[：:]?(原地|(?:(?:依次)?(?:去|到)|自主在)([A-Z][点区]?(?:(?:、|和|，|,)[A-Z][点区]?)*))(?:寻找|找)"
 END = r"[，,]?(?:找到后)?拍照复核[。！!]?"
@@ -26,6 +27,10 @@ class VisualTask:
     query: str = ""
     wanted: str = None
     provisional: bool = False
+    explore: bool = False
+
+    def budget(self, stations):
+        return 4 * stations if self.explore else self.cost * (stations + 1)
 
     @property
     def label(self):
@@ -47,6 +52,9 @@ class VisualTask:
         """Permute complete pairs from the original plan, never use memory as a goal."""
         remaining = self.route[offset:]
         options = memory.rank(self.target, remaining, pose)
+        if self.explore:
+            options = rank_views(options, memory.cfg["arena"]["zones"],
+                                 memory.semantic_map(self.target), self.wanted, None if memory.simulated else pose)
         order = [o["station"] for o in options]
         if not self.autonomous or sorted(order) != sorted(remaining) or not order:
             raise RuntimeError("自主重排超出原任务授权")
@@ -82,7 +90,8 @@ class VisualTask:
 
 def visual_task(instruction, cfg):
     text = re.sub(r"\s+", "", instruction).upper()
-    if "视觉寻物" not in text and "视觉定位" not in text:
+    explore = "主动探索" in text
+    if "视觉寻物" not in text and "视觉定位" not in text and not explore:
         return None
 
     def reject(reason):
@@ -90,9 +99,14 @@ def visual_task(instruction, cfg):
 
     match = REQUEST.fullmatch(text)
     query, wanted = "", None
-    if "视觉定位" in text:
+    if explore or "视觉定位" in text:
         parts = re.fullmatch(r"([^「」]*)「([^「」]+)」([^「」]*)", instruction)
-        match = parts and LOCATE.fullmatch(re.sub(r"\s+", "", parts[1]+"「目标」"+parts[3]).upper())
+        sanitized = re.sub(r"\s+", "", parts[1]+"「目标」"+parts[3]).upper() if parts else ""
+        if explore:
+            sanitized, count = re.subn(r"^(?:请|帮我)?主动探索[：:]?在", "视觉定位：自主在", sanitized)
+            if not count:
+                return reject("请明确探索范围，例如“主动探索：在A点、B点找「瓶子」，拍照复核”")
+        match = LOCATE.fullmatch(sanitized)
         if not match:
             return reject("请指定点位和目标，例如“视觉定位：原地找「黄色瓶子」，拍照复核”")
         try:
@@ -110,7 +124,9 @@ def visual_task(instruction, cfg):
         return reject("请勿重复指定点位")
     target = "cup" if match[3] in ("水杯", "杯子") else "bottle"
     if query:
-        if wanted and len(route) != 1:
+        if explore and not 2 <= len(route) <= 3:
+            return reject("主动探索需明确授权两个或三个不同点位")
+        if not explore and wanted and len(route) != 1:
             return reject("按编号复查只能指定一个观察点")
         target = "loc:" + query.casefold()
     plan = []
@@ -125,5 +141,7 @@ def visual_task(instruction, cfg):
             plan.append({"skill": "go_to", "params": goal})
         plan.append({"skill": "capture_report", "params": {
             "question": f"{station} · 观察{query or NAMES[target]}，发现后原地拍照复核"}})
-    return VisualTask(target, route, plan, " → ".join(route) + "，双帧复核后结束后续路线",
-                      autonomous=match[1].startswith("自主在"), authorized=tuple(route), query=query, wanted=wanted)
+    goal = "跨视角匹配后结束" if explore else "双帧复核后结束后续路线"
+    return VisualTask(target, route, plan, " → ".join(route) + "，" + goal,
+                      autonomous=match[1].startswith("自主在"), authorized=tuple(route), query=query,
+                      wanted=wanted, explore=explore)
