@@ -51,9 +51,12 @@ def describe(image, box, phrase):
     w, h = crop.size
     inner = crop.crop((w//5, h//8, w-w//5, h-h//8))
     signature = list(inner.resize((3, 3), Image.Resampling.BOX).tobytes())
+    # Keep vertical label/cap structure while pooling across horizontal viewpoint shifts.
+    stripes = list(inner.resize((1, 12), Image.Resampling.BOX).tobytes())
     rgb = inner.resize((1, 1), Image.Resampling.BOX).getpixel((0, 0))
     center = (x1 + x2)/2
-    return {"name": phrase, "box": box, "appearance": signature, "color": "#%02x%02x%02x" % rgb,
+    return {"name": phrase, "box": box, "appearance": signature, "stripes": stripes,
+            "color": "#%02x%02x%02x" % rgb,
             "position": "left" if center < 1000/3 else "right" if center > 2000/3 else "center"}
 
 

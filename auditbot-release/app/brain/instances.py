@@ -129,6 +129,8 @@ def review(first, second, history, seq, wanted=None):
         if prior is None and any(similarity(old, obj) or similarity(old, first[i]) for old in history):
             return []
         identifier = history[prior]["id"] if prior is not None else f"I{seq}-{j+1}"
+        if "stripes" in obj and "stripes" in first[i]:
+            obj = dict(obj, first_stripes=first[i]["stripes"])
         if "frame_xyz" in obj and "frame_xyz" in first[i]:
             if (obj["geometry_source"] != first[i]["geometry_source"]
                     or math.dist(obj["frame_xyz"], first[i]["frame_xyz"]) > .15):

@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AuditBot · 稠密三维语义重建</title>
+<style>
+*{box-sizing:border-box}body{font:15px/1.65 system-ui;color:#d7e4e9;background:#09141e;margin:0 auto;width:92%;max-width:1300px;padding:32px 0}
+header,nav{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+b,a{color:#63e3cd}a{text-underline-offset:4px}h1{font-size:clamp(23px,3vw,34px);margin:6px 0}
+p,small{color:#a6bac8;margin:6px 0}main{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:18px;margin:20px 0}
+section,aside{background:#102230;border:1px solid #233946;border-radius:15px;overflow:hidden}
+aside,nav{padding:16px}nav{border-bottom:1px solid #253f50}canvas{display:block;width:100%;height:clamp(390px,60vh,670px);touch-action:none;cursor:grab}
+button{font:inherit;color:#d6e6ea;background:#203748;border:1px solid transparent;border-radius:7px;padding:5px 11px;cursor:pointer}
+button.active{background:#76e5ce;color:#09241e;font-weight:600}strong{font-size:24px}
+aside button{display:block;width:100%;margin:12px 0;text-align:left;padding:12px}
+aside small{display:block}section p{padding:0 15px 10px}em{color:#ffcc7c;font-style:normal}
+@media(max-width:860px){main{grid-template-columns:1fr}body{padding:18px 0}button{font-size:14px}}
+</style>
+<header><div><b>AUDITBOT　/　07　　语义点云</b><h1>稠密三维语义重建</h1></div>
+<div><a href="cloud.ply" download>下载 PLY</a>　<a href="map.json">实例数据</a></div></header>
+{% if meta.source=='simulation' %}<em>仿真几何 · 录像提供 RGB 和模型输入，深度与相机位姿由虚拟传感器生成。尺寸仅用于仿真。</em>
+{% else %}<em>注册深度 · 使用拍摄时刻的相机标定和地图变换，尺寸为可见表面估计。</em>{% endif %}
+<main><section><nav><div><button id="semantic" class="active">语义着色</button> <button id="rgb">原始颜色</button>
+<button id="only">仅实例</button></div><button id="home">重置视角</button></nav>
+<canvas id="cloud" aria-label="可旋转三维语义点云"></canvas>
+<p>拖动旋转 · 滚轮缩放 · 点击实例编号聚焦物体　<button id="minus">−</button> <button id="plus">＋</button></p></section>
+<aside><b>融合结果</b><p><strong>{{ '{:,}'.format(meta.voxels) }}</strong> 个体素</p>
+<p>{{ meta.frames|length }} 帧 · 体素边长 {{ meta.voxel_m*1000 }} mm<br>重复观测 {{ meta.repeated }} · 实例标签 {{ meta.labelled }}</p>
+<hr style="border:1px solid #29404e"><b>实例索引　{{ meta.instances|length }}</b>
+{% for o in meta.instances %}
+<button data-code="{{ o.code }}"><span>●　{{ o.id }}　{{ o.name }}</span>
+<small>{{ o.voxels }} 个体素 · 中心坐标 / 米</small><small>{{ o.center|join('　') }}</small></button>
+{% endfor %}<small>灰色背景点缺少稳定的实例证据。网页抽样显示背景，PLY 保留全部体素。</small>
+</aside></main>
+<script>
+"use strict";
+const data={{ points|tojson }},objects={{ meta.instances|tojson }};
+const el=id=>document.getElementById(id), canvas=el("cloud"), ctx=canvas.getContext("2d");
+const palette=["#6c8495","#52f1cb","#ffbc52","#94a4ff","#ff7894","#62ceff"];
+const color=code=>code?palette[1+(code-1)%(palette.length-1)]:palette[0];
+const rgb=data.map(p=>"rgb("+p.slice(3,6).join(",")+")");
+const tinted=data.map(p=>{
+  if(p[6])return color(p[6]);
+  const l=(p[3]+p[4]+p[5])/3;
+  return "rgb("+[20+l*.24,40+l*.31,55+l*.34].map(Math.round).join(",")+")";
+});
+let yaw,pitch,zoom,focus=0,mode="semantic",drag=null;
+const bounds=[0,1,2].map(i=>data.reduce(([lo,hi],p)=>[Math.min(lo,p[i]),Math.max(hi,p[i])],[Infinity,-Infinity]));
+const mid=bounds.map(([lo,hi])=>(lo+hi)/2),size=Math.max(...bounds.map(([lo,hi])=>hi-lo),100);
+function reset(){yaw=-.55; pitch=.52; zoom=1.13; focus=0;draw()}
+function draw(){
+  const w=canvas.width,h=canvas.height;
+  const obj=objects.find(o=>o.code===focus), center=obj?obj.center.map(a=>a*1000):mid;
+  const scale=.78*zoom*Math.min(w,h)/(obj?Math.max(100,...obj.extent.map(v=>v*1000)):size);
+  const c=Math.cos(yaw),s=Math.sin(yaw),r=Math.cos(pitch),q=Math.sin(pitch);
+  ctx.fillStyle="#0a1a26";ctx.fillRect(0,0,w,h);
+  const dots=[];
+  for(let i=0;i<data.length;i++){
+    const p=data[i],code=p[6];
+    if((focus&&code!==focus)||(!code&&mode==="only"))continue;
+    const x=p[0]-center[0],y=p[1]-center[1],z=p[2]-center[2],d=x*c-y*s;
+    const u=Math.round(w/2-scale*(x*s+y*c)),v=Math.round(h/2-scale*(z*r+d*q));
+    if(u<0||u>w||v<0||v>h)continue;
+    dots.push([d*r-z*q,u,v,i]);
+  }
+  dots.sort((a,b)=>b[0]-a[0]);
+  const px=Math.max(2,Math.min(32,Math.ceil(scale*{{meta.voxel_m*1000}})));
+  for(const [,u,v,i] of dots){
+    const code=data[i][6],k=code?Math.max(5,px*.84):Math.max(2,px*.7);
+    ctx.fillStyle=mode==="rgb"?rgb[i]:tinted[i];
+    ctx.fillRect(u-k/2,v-k/2,k,k);
+  }
+  if(!focus&&mode!=="rgb"){
+    ctx.font="bold 19px system-ui";ctx.textAlign="center";
+    for(const item of objects){
+      const [x,y,z]=item.center.map((n,j)=>1000*n-center[j]);
+      const u=w/2-scale*(x*s+y*c),v=h/2-scale*((z+500*item.extent[2])*r+(x*c-y*s)*q);
+      ctx.fillStyle="#081823";ctx.fillRect(u-44,v-42,88,29);
+      ctx.fillStyle=color(item.code);ctx.fillText(item.id,u,v-21);
+    }
+  }
+  document.querySelectorAll("[data-code]").forEach(b=>b.style.borderColor=Number(b.dataset.code)===focus?color(focus):"transparent");
+}
+for(const m of ["semantic","rgb","only"])el(m).onclick=()=>{
+  el(mode).classList.remove("active");mode=m;el(mode).classList.add("active");focus=0;zoom=1;draw()
+};
+for(const b of document.querySelectorAll("[data-code]")){
+ const k=Number(b.dataset.code);b.querySelector("span").style.color=color(k);
+ b.onclick=()=>{focus=focus===k?0:k;zoom=1;draw()};
+}
+function resize(){canvas.width=canvas.clientWidth*1.5;canvas.height=canvas.clientHeight*1.5;draw()}
+function magnify(f){zoom=Math.min(12,Math.max(.25,zoom*f));draw()}
+el("plus").onclick=()=>magnify(1.25);el("minus").onclick=()=>magnify(.8);el("home").onclick=reset;
+canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY]};
+canvas.onlostpointercapture=()=>drag=null;
+canvas.onpointermove=e=>{if(!drag)return;yaw+=(e.clientX-drag[0])*.009;pitch=Math.max(-1.52,Math.min(1.52,pitch+(e.clientY-drag[1])*.009));drag=[e.clientX,e.clientY];draw()};
+canvas.addEventListener("wheel",e=>{e.preventDefault();magnify(Math.exp(-e.deltaY*.001))},{passive:false});
+reset();resize();new ResizeObserver(resize).observe(canvas);
+</script></html>

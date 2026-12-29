@@ -11,15 +11,21 @@ figure{position:relative;margin:0 0 12px}img,canvas{display:block;width:100%;bor
 i{position:absolute;outline:2px solid #35fedb}canvas{background:#102738;aspect-ratio:1.65}
 input{vertical-align:middle;width:55%}
 </style>
-<header><b>AUDITBOT　/　06　 ·　{{ model }}</b>
+<header><b>AUDITBOT　/　{{ "07" if dense else "06" }}　 ·　{{ model }}</b>
 <h1>跨视角实例复查　{% if passed %}<b>通过</b>{% else %}<strong>未通过</strong>{% endif %}</h1>
 <p>真实录像与本地推理 · 人工检测框 · 虚拟相机射线、测距、位姿和导航。米制坐标只用于验证算法。</p>
-<a href="results.json">查看完整数据</a></header>
+<a href="results.json">任务数据</a>
+{% if dense %}
+　<a href="dense/index.html">打开稠密点云 ↗</a>　<a href="pairs.json">逐对判断</a>　<a href="checks.json">几何检查</a>
+<h2>融合 {{ dense.voxels }} 个体素，其中 {{ dense.labelled }} 个有稳定实例标签</h2>
+<p>白瓶和黄瓶各取 3 组双帧，共 15 对。同一批片段参与了开发。降亮度只修改 RGB 特征，没有模拟真实相机噪声。</p>
+{% for row in comparison %}<div>{{ row.title }}　·　第六阶段 {{ row.old }}/15　·　<b>第七阶段 {{ row.new }}/15</b></div>{% endfor %}
+{% endif %}</header>
 <main><article><h2>实车侧全景 · 36 秒</h2>
 <figure><img src="samples/wide.jpg" alt="原片全景">
 {% for o in overview.objects %}{% set x,y,u,v=o.box %}<i style="left:{{ x/10 }}%;top:{{ y/10 }}%;width:{{ (u-x)/10 }}%;height:{{ (v-y)/10 }}%"></i>{% endfor %}</figure>
 <p>全景对照 · IoU {{ scores|join(' / ') }}</p>
-<small>外观距离越小越相似，阈值 22。白瓶跨视角 {{ appearance.ac }}，白瓶与黄瓶 {{ appearance.ab }}。</small></article>
+<small>旧版外观距离越小越相似，阈值 22。白瓶跨视角 {{ appearance.ac }}，白瓶与黄瓶 {{ appearance.ab }}。新版另检查双帧条带、饱和度与色差。</small></article>
 <article><h2>三维语义地图 · 仿真</h2>
 <canvas id="scene" width="800" height="485"></canvas>
 <label>旋转视角　<input type="range" id="orbit" min="-180" max="180" value="-25"></label>

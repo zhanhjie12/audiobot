@@ -64,6 +64,7 @@ real:
   mounting_confirmed: true
   arena_confirmed: true
   vision_calibrated: false
+  dense_depth_topic: ""  # 可选，需配准至已矫正彩色图且时间戳相同的 sensor_msgs/Image
   navigation_timeout_s: 60
   # 慢速行驶和起步转向按预计耗时的3倍分配预算，不再统一60秒截断。
   navigation_time_scale: 3

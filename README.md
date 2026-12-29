@@ -1,5 +1,7 @@
 # AuditBot · 室内巡检与寻物机器人
 
+**VLM 第七阶段**　[稠密语义点云与跨视角识别评测](auditbot-release/docs/VLM_DENSE.md) · 融合对齐深度和多帧实例证据，导出可交互点云，比较不同视角和亮度下的外观匹配。
+
 **VLM 第六阶段**　[跨视角重识别、三维语义地图和主动探索](auditbot-release/docs/VLM_EXPLORE.md) · 结合外观与测距关联不同点位的同一物体，在授权范围内选择下一个观察点。
 
 **VLM 第五阶段**　[开放词汇目标定位与实例级空间记忆](auditbot-release/docs/VLM_GROUNDING.md) · 按描述框选多个目标，区分同类物品，重新加载证据后按编号复查。

@@ -58,6 +58,7 @@ def landmarks(entries):
             groups.setdefault(key, []).append({
                 "station": entry["station"], "observer": entry["observer_xy"],
                 "xyz": obj["xyz"], "appearance": obj["appearance"], "seq": entry["audit_seq"],
+                "stripes": obj.get("stripes"), "first_stripes": obj.get("first_stripes"),
                 "snap": entry["snap"], "expires_at": entry["expires_at"]})
     result = []
     for (target, identifier, source), views in groups.items():
@@ -78,6 +79,42 @@ def appearance_distance(a, b):
     return .55*pooled + 1.7*chroma
 
 
+def stripe_distance(a, b):
+    """Compare the vertical colour pattern and its adjacent gradients under mild exposure shifts."""
+    # Distinguish neutral packaging from saturated stripes even when opposing hues
+    # cancel in the whole-crop channel average.
+    def saturation(bands):
+        return sum(max(bands[i:i+3])-min(bands[i:i+3]) for i in range(0, 36, 3))/12
+    low, high = sorted((saturation(a), saturation(b)))
+    if low < 8 and high > 20:
+        return math.inf
+    delta = [x-y for x, y in zip(a, b)]
+    bias = max(-32., min(32., sum(delta)/36))
+    colour = sum(abs(d-bias) for d in delta)/36
+    edges = sum(abs(x-y) for x, y in zip(delta[3:], delta))/33
+    return .65*colour + .35*edges
+
+
+def visual_cost(view, obj):
+    if not all(o.get("stripes") and o.get("first_stripes") for o in (view, obj)):
+        return appearance_distance(view["appearance"], obj["appearance"]) / 22
+    # A uniform exposure change should not erase packaging identity. Keep chroma intact.
+    a, b = view["appearance"], obj["appearance"]
+    shift = (sum(a)-sum(b))/27
+    if max(abs((sum(a[i::3])-sum(b[i::3]))/9 - shift) for i in range(3)) > 11:
+        return math.inf
+    bias = max(-40., min(40., shift))
+    colour = appearance_distance(a, [v+bias for v in b])
+    # Both current frames must agree with at least one frame from the same old viewpoint.
+    def directed(a, b):
+        return max(min(stripe_distance(a[k], b[j]) for j in ("first_stripes", "stripes"))
+                   for k in ("first_stripes", "stripes"))
+    shape = max(directed(view, obj), directed(obj, view))
+    if shape > 25 or colour > 25:
+        return math.inf
+    return .5*colour/22 + .5*shape/25
+
+
 def reidentify(objects, known, station, pose):
     """Reject spatial contradictions and non-unique assignments. Never force a nearest ID."""
     used = set()
@@ -89,9 +126,10 @@ def reidentify(objects, known, station, pose):
             if old["source"] != obj["geometry_source"]:
                 continue
             distance = max(math.dist(v["xyz"], obj["xyz"]) for v in old["views"])
-            visual = min(appearance_distance(v["appearance"], obj["appearance"]) for v in old["views"])
-            if distance <= .28 and abs(old["xyz"][2]-obj["xyz"][2]) <= .12 and visual <= 22:
-                ranked.append((.6*distance/.28 + .4*visual/22, old["id"], old))
+            costs = [visual_cost(v, obj) for v in old["views"]]
+            visual = min(costs)
+            if distance <= .28 and abs(old["xyz"][2]-obj["xyz"][2]) <= .12 and visual <= 1:
+                ranked.append((.45*distance/.28 + .55*visual, old["id"], old, costs))
             elif old["id"] == obj["id"]:
                 return False
         ranked.sort(key=lambda r: r[0])
@@ -99,11 +137,11 @@ def reidentify(objects, known, station, pose):
             continue
         if len(ranked) > 1 and ranked[1][0] - ranked[0][0] < .15:
             return False
-        cost, identifier, old = ranked[0]
+        cost, identifier, old, costs = ranked[0]
         if identifier in used or (obj["previous_seq"] is not None and identifier != obj["id"]):
             return False
         used.add(identifier)
-        other = [v for v in old["views"] if v["station"] != station]
+        other = [v for v, score in zip(old["views"], costs) if v["station"] != station and score <= 1]
         # A same-station observation must pass the existing image-space identity checks.
         if not other and obj["id"] != identifier:
             return False
@@ -111,6 +149,7 @@ def reidentify(objects, known, station, pose):
             best = max(other, key=lambda v: view_angle(old["xyz"], v["observer"], pose))
             angle = view_angle(old["xyz"], best["observer"], pose)
             obj.update(id=identifier, previous_seq=best["seq"], matched_station=best["station"],
+                       appearance_cost=round(visual_cost(best, obj), 4),
                        angle_deg=angle, match_cost=round(cost, 4), cross_view=angle >= 12)
     return len({o["id"] for o in objects}) == len(objects)
 

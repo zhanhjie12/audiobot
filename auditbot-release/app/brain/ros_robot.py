@@ -88,6 +88,12 @@ class RosRobot(Node):
         self.navigation_failure_code = None
         self._received, self._stamps = {}, {}
         self._images, self._scans = deque(maxlen=30), deque(maxlen=30)
+        self._depth_frames = deque(maxlen=6)
+        self._depth_capture = None
+        if self.real.get("dense_depth_topic"):
+            from sensor_msgs.msg import Image
+            self.create_subscription(Image, self.real["dense_depth_topic"],
+                                     self._depth_frames.append, qos_profile_sensor_data)
         self._det_image, self._det_stamp, self._captures = None, None, {}
         self._visual_frame = None  # Atomic (source time, receive time, JPEG, 2D detections).
         self._localization_valid = False
@@ -976,9 +982,30 @@ class RosRobot(Node):
                 snap = self._save_visual_snapshot("inspection", {
                     "stamp": sample[0], "jpg": sample[2], "detections": sample[3]})
                 self._inspection_frame = (snap, sample[0])
+                if self.real.get("dense_depth_topic"):
+                    self._bind_depth(snap, sample[0])
                 return snap
             time.sleep(.05)
         raise FeedbackUnavailable("未收到停车后的同帧图片与检测结果")
+
+    def _bind_depth(self, snap, stamp):
+        try:
+            from .rgbd import record_ros
+            msg = next((m for m in tuple(self._depth_frames)
+                        if abs(self._stamp(m)-stamp) <= 1e-6), None)
+            if msg is None:
+                raise ValueError("缺少同步配准深度图")
+            tf = self.buffer.lookup_transform("map", "camera_optical_frame",
+                                              rclpy.time.Time.from_msg(msg.header.stamp))
+            record = record_ros(self.snapshot_dir, snap, msg, stamp, tf.transform, self.real)
+        except Exception as exc:
+            self.get_logger().warning(f"跳过当前深度帧 {type(exc).__name__}: {exc}")
+            record = {"skipped": type(exc).__name__}
+        self._depth_capture = (snap, record)
+
+    def depth_record(self, snap):
+        pair = getattr(self, "_depth_capture", None)
+        return pair[1] if pair and pair[0] == snap else None
 
     def inspection_stamp(self, snap):
         # Empty Detection2DArray frames have no individual box to carry the stamp.

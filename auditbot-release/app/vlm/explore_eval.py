@@ -45,9 +45,9 @@ class SurveyRobot(ReplayRobot):
                  "range": dist, "bearing": theta, "map_x": x+dist*c, "map_y": y+dist*s}]
 
 
-def run_case(cfg, observer, board, folder, instruction, stations, expected, wanted=None):
+def run_case(cfg, observer, board, folder, instruction, stations, expected, wanted=None, robot_type=SurveyRobot):
     frames = [Frame(station, second, ()) for station in stations for second in TIMES[station]]
-    robot = SurveyRobot(cfg, folder, board, frames)
+    robot = robot_type(cfg, folder, board, frames)
     chain = EvidenceChain(str(folder / "chain.jsonl"))
     mission = Mission(cfg, robot, chain, lambda *_: None, Planner(cfg, root=str(folder)))
     mission.visual_observer = observer
@@ -84,7 +84,7 @@ def run_case(cfg, observer, board, folder, instruction, stations, expected, want
                 chain=folder.name+"/chain.jsonl", visits=robot.visits)
 
 
-def evaluate(args, root):
+def evaluate(args, root, robot_type=SurveyRobot, extra_check=None):
     extract(args.board, args.vehicle, root / "samples")
     cfg = load_config(APP_ROOT / "brain/config.yaml")
     cfg["arena"].update(obstacles=[], zones={k: dict(x=x-.1, y=y-.1, w=.2, h=.2)
@@ -98,20 +98,21 @@ def evaluate(args, root):
         wide = observer.for_query("瓶子").observe(root/"samples/wide.jpg")
         wide_ok, scores = score(wide["objects"], BOTTLES)
         def run(name, *case):
-            return run_case(cfg, observer, args.board, root/name, *case)
+            return run_case(cfg, observer, args.board, root/name, *case, robot_type=robot_type)
         start = run("restart", "视觉定位：去A点找「瓶子」，拍照复核", "A", ["verify", "confirmed"])
         wanted = start["points"][0]["id"] if start["points"] else "I0-0"
         suffix = ["verify", "next_view", "verify", "confirmed"]
         recall = run("restart", f"主动探索：在C点、B点找「瓶子」#{wanted}，拍照复核", "BC", suffix, wanted)
         auto = run("auto", "主动探索：在C点、B点、A点找「瓶子」，拍照复核", "ABC",
                    ["verify", "next_view"] + suffix)
+        extra_ok = extra_check(observer, args.board, root) if extra_check else True
     # Counterfactual check isolates appearance from spatial separation.
     appearance = {}
     if len(auto["rows"]) == 3:
         a, b, c = [r["obj"]["appearance"] for r in auto["rows"]]
         appearance = dict(ac=round(appearance_distance(a, c), 2), ab=round(appearance_distance(a, b), 2))
     cases = [start, recall, auto]
-    passed = bool(wide_ok and all(r["passed"] for r in cases) and appearance
+    passed = bool(extra_ok and wide_ok and all(r["passed"] for r in cases) and appearance
                   and appearance["ac"] < 22 < appearance["ab"])
     data = dict(model=model.model, cases=cases, passed=passed, overview=wide, scores=scores,
                 appearance=appearance, stations=STATIONS)

@@ -737,6 +737,10 @@ class Mission:
                         "pose": pose[:2], "source_stamp": stamp, "simulated": getattr(self.robot, "simulated", False)}
             if task.query:
                 decision["yaw"] = pose[2]
+                read_depth = getattr(self.robot, "depth_record", None)
+                depth = read_depth(snap) if read_depth else None
+                if depth:
+                    decision["depth"] = depth
             if action == "advance":
                 decision["next_station"] = task.route[task.index+1]
             if verifying:

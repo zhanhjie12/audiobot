@@ -61,6 +61,7 @@ real:
   mounting_confirmed: true
   arena_confirmed: false
   vision_calibrated: false
+  dense_depth_topic: ""  # 可选，需配准至已矫正彩色图且时间戳相同的 sensor_msgs/Image
   navigation_timeout_s: 60
   goal_accept_timeout_s: 5
   cancel_timeout_s: 2
